@@ -143,14 +143,22 @@ def find(rs, k, keys, ph="Search name or number"):
     return [r for r in rs if not q or any(q in str(r.get(x, "")).lower() for x in keys)]
 
 
+def choice(label, o, k):
+    """Button wali pasand; report badalne par bhi yaad rahe"""
+    if k not in SS:
+        SS[k] = SS["_last" + k] if SS.get("_last" + k) in o else o[0]
+    SS["_last" + k] = st.pills(label, o, key=k, required=True)
+    return SS["_last" + k]
+
+
 def period(k):
     t = today()
     fy0 = dt.date(t.year - (t.month < 4), 4, 1)
     o = {"This month": (t.replace(day=1), t), "Last month": ((t.replace(day=1) - dt.timedelta(1)).replace(day=1), t.replace(day=1) - dt.timedelta(1)),
          "This financial year": (fy0, t), "Last financial year": (fy0.replace(year=fy0.year - 1), fy0 - dt.timedelta(1)), "All": (dt.date(2000, 1, 1), dt.date(2100, 1, 1))}
-    a, b, c = st.columns(3)
-    p = a.selectbox("Period", [*o, "Custom dates"], key=k + "p")
+    p = choice("Period", [*o, "Custom dates"], k + "p")
     if p == "Custom dates":
+        b, c, _ = st.columns(3)
         with b:
             x = date_in("From", t.replace(day=1).isoformat(), k + "a")
         with c:
@@ -1092,13 +1100,20 @@ def pg_expense():
 # ================================================================= reports
 def pg_report():
     st.title("Reports")
-    O = ["Sales register", "Customer-wise sales", "Item-wise sales", "Bill-wise outstanding", "Party-wise outstanding", "Party ledger", "Payments received", "Certificates issued", "Due reminders",
-         "Stock", "Purchases", "Expenses", "Profit & loss", "GST (tax invoices)"]
-    w = st.selectbox("Report", O)
+    O = {"Sales register": "receipt_long", "Customer-wise sales": "groups", "Item-wise sales": "category", "Bill-wise outstanding": "pending_actions", "Party-wise outstanding": "account_balance",
+         "Party ledger": "menu_book", "Payments received": "payments", "Certificates issued": "verified", "Due reminders": "notifications_active", "Stock": "inventory_2",
+         "Purchases": "shopping_cart", "Expenses": "account_balance_wallet", "Profit & loss": "trending_up", "GST (tax invoices)": "percent"}
+    w = SS.get("rep", "Sales register")
+    with st.container(horizontal=True, key="repbtn"):
+        for n, ic in O.items():
+            if st.button(n, key="rep_" + n, icon=f":material/{ic}:", type="primary" if n == w else "secondary"):
+                SS["rep"] = n
+                st.rerun()
+    st.subheader(w)
     a, b, sub = ("", "", ddmm(today().isoformat())) if w in ("Bill-wise outstanding", "Party-wise outstanding", "Stock", "Due reminders") else period("rp")
     br = "All"
     if w in ("Sales register", "Customer-wise sales", "Item-wise sales", "Expenses") and len(firm()["branches"]) > 1:
-        br = st.selectbox("Branch", ["All", *firm()["branches"]])
+        br = choice("Branch", ["All", *firm()["branches"]], "rpbr")
         sub += "" if br == "All" else f" | {br}"
     if w == "Party ledger":
         C = by(sorted(db.rows("customer"), key=lambda c: c["name"].lower()))
