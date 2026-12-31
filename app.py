@@ -7,7 +7,7 @@ from calc import d_, ddmm, inr, qty, r2
 
 st.set_page_config("Rapid Fire Prevention", "logo.png", layout="wide")
 MENU = {"dashboard": "#7F1D1D", "due": "#B91C1C", "invoice": "#C2410C", "challan": "#9A3412", "certificate": "#15803D", "quotation": "#4D7C0F", "job": "#0F766E", "payment": "#0E7490",
-        "customer": "#1D4ED8", "register": "#4338CA", "amc": "#6D28D9", "stock": "#7E22CE", "purchase": "#A21CAF", "expense": "#BE185D", "report": "#334155", "settings": "#475569"}
+        "customer": "#1D4ED8", "register": "#4338CA", "amc": "#6D28D9", "stock": "#7E22CE", "purchase": "#A21CAF", "expense": "#BE185D", "backup": "#047857", "report": "#334155", "settings": "#475569"}
 NAV = "[data-testid=stSidebarNavLink]"
 COLORS = ["#B91C1C", "#1D4ED8", "#7E22CE", "#C2410C", "#0F766E", "#4338CA", "#15803D", "#0E7490", "#BE185D", "#92400E", "#A21CAF", "#9F1239", "#166534", "#334155"]
 KPIS = [("#C2410C", "#F0672A"), ("#166534", "#22A05A"), ("#9F1239", "#E0365F"), ("#6D28D9", "#9A5BF5"), ("#1E40AF", "#3B82F6"), ("#0F766E", "#14A396"), ("#A21CAF", "#D946CF"), ("#92400E", "#C98212")]
@@ -23,7 +23,7 @@ st.html("<style>" + f"""
 [class*=st-key-tot]{{background:#FFF6EE;border-radius:8px;padding:.6rem 1rem}}
 """ + "".join(f"{NAV}[href$='/{k}']{{background:{c}!important}}" for k, c in MENU.items())
         + "".join(f"[class*=st-key-rep{i}_] button{{background:{c}!important}}" for i, c in enumerate(COLORS))
-        + "".join(f".st-key-dash_{k} button{{background:{MENU[p]}!important}}" for k, p in (("invoice", "invoice"), ("challan", "challan"), ("cert", "certificate"), ("payment", "payment")))
+        + "".join(f".st-key-dash_{k} button{{background:{MENU[p]}!important}}" for k, p in (("invoice", "invoice"), ("challan", "challan"), ("cert", "certificate"), ("payment", "payment"), ("backup", "backup")))
         + "".join(f"[class*=st-key-pick_] button[role=radio]:nth-of-type({i}){{background:{c}!important}}" for i, c in enumerate(PILLS, 1))
         + "".join(f".st-key-kpi{i} button{{background:linear-gradient(135deg,{a} 35%,{b})!important}}" for i, (a, b) in enumerate(KPIS)) + """
 [class*=st-key-kpi] [data-testid=stButton] button{color:#fff!important;border:0!important;border-radius:16px;min-height:112px;justify-content:flex-start;padding:.8rem .75rem;box-shadow:0 4px 12px #0003;position:relative;overflow:hidden;transition:transform .15s,box-shadow .15s}
@@ -1168,7 +1168,7 @@ def pg_report():
 def pg_settings():
     st.title("Settings")
     f = firm()
-    a, b, c, d = st.tabs(["Company", "Numbers & rules", "Users", "Backup"])
+    a, b, c = st.tabs(["Company", "Numbers & rules", "Users"])
     with a, st.form("firm"):
         x, y = st.columns(2)
         T = lambda col, k, l, **kw: col.text_input(l, f[k], **kw).strip()
@@ -1215,7 +1215,7 @@ def pg_settings():
             x = st.columns(4)
             n, i = x[0].text_input("Name"), x[1].text_input("Login ID").strip().lower()
             p, r = x[2].text_input("Password (6+)", type="password"), x[3].selectbox("Role", ["Staff", "Admin"])
-            st.caption("Staff cannot open purchases, expenses, reports and settings.")
+            st.caption("Staff cannot open purchases, expenses, reports, backup and settings.")
             if st.form_submit_button("Save user"):
                 old = next((u for u in U if u["id"] == i), None)
                 if not re.fullmatch(r"[a-z0-9._-]{3,}", i) or len(p) < 6 or not (n or old):
@@ -1223,37 +1223,56 @@ def pg_settings():
                 else:
                     db.put("user", i, dict(name=n or old["name"], role="Admin" if i == SS["uid"] else r, pw=db.hash_pw(p), active=True))
                     done("User saved.")
-    with d:
-        x, y = st.columns(2)
-        with x:
-            st.markdown("**Take backup**")
-            st.download_button("Full backup (.json)", db.backup, f"RapidFire_backup_{today()}.json", icon=":material/backup:", on_click="ignore")
-            A = ("2000-01-01", "2100-01-01")
 
-            def allx():
-                C = pd.DataFrame([[c["name"], c.get("contact"), c.get("mobile"), c.get("address"), c.get("gstin")] for c in db.rows("customer")], columns=["Customer", "Contact", "Mobile", "Address", "GSTIN"])
-                return docs.xlsx_all({"Customers": C, "Sales": R.sales(*A), "Item sales": R.item_sales(*A), "Payments": R.payments(*A), "Outstanding": R.outstanding(), "Certificates": R.certs(*A),
-                                      "Stock": R.stock_report(), "Purchases": R.purchases(*A), "Expenses": R.expenses(*A), "Profit loss": R.pnl(*A)})
-            st.download_button("Everything in Excel", allx, f"RapidFire_all_data_{today()}.xlsx", icon=":material/table:", on_click="ignore")
-        with y:
-            st.markdown("**Restore backup**")
-            up = st.file_uploader("Backup .json file", type="json")
-            if up and st.button("Restore this file"):
-                try:
-                    done(f"{db.restore(up.getvalue())} records restored.")
-                except (ValueError, KeyError, TypeError):
-                    st.error("This is not a backup file of this software.")
-        st.divider()
-        if not db.rows("invoice") and not db.rows("customer"):
-            if st.button("Load demo data (Grindly Gases: challan 8 and 9, invoice 862, certificate)"):
-                demo.load()
-                done("Demo data loaded.")
-        with st.popover("Delete all data", icon=":material/delete_forever:"):
-            st.warning("Deletes all customers, items, bills and every other record. Settings and users stay. This cannot be undone.")
-            if st.text_input("Type DELETE to continue") == "DELETE" and st.button("Delete everything", type="primary"):
-                db.wipe()
-                demo.seed_items()
-                done("All data deleted.")
+
+# ================================================================= backup
+def backup_age():
+    """Aakhri backup ko kitne din hue; kabhi nahi liya to None"""
+    b = db.get("settings", "backup")
+    return (today() - d_(b["date"])).days if b else None
+
+
+def pg_backup():
+    st.title("Backup")
+    n = backup_age()
+    if n is None:
+        st.warning("No backup taken yet. Download one now and keep it on a pen drive, Google Drive or email.")
+    elif n >= 7:
+        st.warning(f"Last backup was {n} days ago. Take a new one today.")
+    else:
+        st.success("Last backup: " + ("today" if not n else f"{n} day(s) ago"))
+    x, y = st.columns(2)
+    with x:
+        st.markdown("**Take backup**")
+        st.download_button("Full backup (.json)", db.backup, f"RapidFire_backup_{today()}.json", icon=":material/backup:", type="primary",
+                           on_click=lambda: db.put("settings", "backup", {"date": today().isoformat()}))
+        st.caption("This file brings back all records (login passwords are not in it). Take it once a week.")
+        A = ("2000-01-01", "2100-01-01")
+
+        def allx():
+            C = pd.DataFrame([[c["name"], c.get("contact"), c.get("mobile"), c.get("address"), c.get("gstin")] for c in db.rows("customer")], columns=["Customer", "Contact", "Mobile", "Address", "GSTIN"])
+            return docs.xlsx_all({"Customers": C, "Sales": R.sales(*A), "Item sales": R.item_sales(*A), "Payments": R.payments(*A), "Outstanding": R.outstanding(), "Certificates": R.certs(*A),
+                                  "Stock": R.stock_report(), "Purchases": R.purchases(*A), "Expenses": R.expenses(*A), "Profit loss": R.pnl(*A)})
+        st.download_button("Everything in Excel", allx, f"RapidFire_all_data_{today()}.xlsx", icon=":material/table:", on_click="ignore")
+    with y:
+        st.markdown("**Restore backup**")
+        up = st.file_uploader("Backup .json file", type="json")
+        if up and st.button("Restore this file"):
+            try:
+                done(f"{db.restore(up.getvalue())} records restored.")
+            except (ValueError, KeyError, TypeError):
+                st.error("This is not a backup file of this software.")
+    st.divider()
+    if not db.rows("invoice") and not db.rows("customer"):
+        if st.button("Load demo data (Grindly Gases: challan 8 and 9, invoice 862, certificate)"):
+            demo.load()
+            done("Demo data loaded.")
+    with st.popover("Delete all data", icon=":material/delete_forever:"):
+        st.warning("Deletes all customers, items, bills and every other record. Settings and users stay. This cannot be undone.")
+        if st.text_input("Type DELETE to continue") == "DELETE" and st.button("Delete everything", type="primary"):
+            db.wipe()
+            demo.seed_items()
+            done("All data deleted.")
 
 
 # ================================================================= dashboard
@@ -1265,6 +1284,11 @@ def pg_dash():
         for l, k, i in (("New invoice", "invoice", "receipt_long"), ("New challan", "challan", "local_shipping"), ("New certificate", "cert", "verified"), ("Receive payment", "payment", "payments")):
             if st.button(l, icon=f":material/{i}:", key="dash_" + k):
                 edit(k, None, {}, {"cert": "certificate"}.get(k, k))
+        if admin() and st.button("Backup", key="dash_backup", icon=":material/backup:"):
+            st.switch_page(PAGES["backup"])
+    n = backup_age()
+    if admin() and len(inv) > 0 and (n is None or n >= 7):
+        st.warning("No backup taken yet. Press Backup above." if n is None else f"Last backup was {n} days ago. Press Backup above.")
     if not inv:
         st.info("To begin: in **Settings > Numbers & rules** enter the invoice, challan and certificate numbers to start from. Then make the first invoice.")
     B, due = R.balances(), R.due(t, int(f["remind_days"]))
@@ -1375,7 +1399,7 @@ def main():
                        P(pg_stock, "Items & Stock", "inventory_2", "stock")]}
     if admin():
         nav["Accounts"] = [P(pg_purchase, "Purchases", "shopping_cart", "purchase"), P(pg_expense, "Expenses", "account_balance_wallet", "expense"), P(pg_report, "Reports", "bar_chart", "report"),
-                           P(pg_settings, "Settings", "settings", "settings")]
+                           P(pg_backup, "Backup", "backup", "backup"), P(pg_settings, "Settings", "settings", "settings")]
     st.logo("logo.png", size="large")
     pg = st.navigation(nav, expanded=True)
     with st.sidebar:

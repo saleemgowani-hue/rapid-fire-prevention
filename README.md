@@ -3,7 +3,7 @@
 ## Laptop par (offline)
 1. Python 3.11+ install karein ("Add python.exe to PATH" par tick).
 2. Zip extract karke `START_RAPID_FIRE.bat` par double click karein. Pehli baar internet chahiye; Desktop par icon ban jata hai.
-3. Apna Admin login banayein. Data `data/rapid_fire.db` me rehta hai. Har hafte Settings > Backup lein.
+3. Apna Admin login banayein. Data `data/rapid_fire.db` me rehta hai. Har hafte Backup menu lein.
 
 ## Online (Supabase + Streamlit Cloud)
 1. Supabase > SQL Editor me `supabase_setup.sql` paste karke RUN karein.
