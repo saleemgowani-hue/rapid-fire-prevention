@@ -10,6 +10,7 @@ MENU = {"dashboard": "#7F1D1D", "due": "#B91C1C", "invoice": "#C2410C", "challan
         "customer": "#1D4ED8", "register": "#4338CA", "amc": "#6D28D9", "stock": "#7E22CE", "purchase": "#A21CAF", "expense": "#BE185D", "report": "#334155", "settings": "#475569"}
 NAV = "[data-testid=stSidebarNavLink]"
 COLORS = ["#B91C1C", "#1D4ED8", "#7E22CE", "#C2410C", "#0F766E", "#4338CA", "#15803D", "#0E7490", "#BE185D", "#92400E", "#A21CAF", "#9F1239", "#166534", "#334155"]
+KPIS = [("#C2410C", "#F0672A"), ("#166534", "#22A05A"), ("#9F1239", "#E0365F"), ("#6D28D9", "#9A5BF5"), ("#1E40AF", "#3B82F6"), ("#0F766E", "#14A396"), ("#A21CAF", "#D946CF"), ("#92400E", "#C98212")]
 PILLS = ["#1D4ED8", "#0F766E", "#15803D", "#C2410C", "#7E22CE", "#BE185D"]
 st.html("<style>" + f"""
 .block-container{{padding-top:2.6rem;max-width:1200px}}
@@ -23,7 +24,22 @@ st.html("<style>" + f"""
 """ + "".join(f"{NAV}[href$='/{k}']{{background:{c}!important}}" for k, c in MENU.items())
         + "".join(f"[class*=st-key-rep{i}_] button{{background:{c}!important}}" for i, c in enumerate(COLORS))
         + "".join(f".st-key-dash_{k} button{{background:{MENU[p]}!important}}" for k, p in (("invoice", "invoice"), ("challan", "challan"), ("cert", "certificate"), ("payment", "payment")))
-        + "".join(f"[class*=st-key-pick_] button[role=radio]:nth-of-type({i}){{background:{c}!important}}" for i, c in enumerate(PILLS, 1)) + """
+        + "".join(f"[class*=st-key-pick_] button[role=radio]:nth-of-type({i}){{background:{c}!important}}" for i, c in enumerate(PILLS, 1))
+        + "".join(f".st-key-kpi{i} button{{background:linear-gradient(135deg,{a} 35%,{b})!important}}" for i, (a, b) in enumerate(KPIS)) + """
+[class*=st-key-kpi] [data-testid=stButton] button{color:#fff!important;border:0!important;border-radius:16px;min-height:112px;justify-content:flex-start;padding:.8rem .75rem;box-shadow:0 4px 12px #0003;position:relative;overflow:hidden;transition:transform .15s,box-shadow .15s}
+[class*=st-key-kpi] [data-testid=stButton] button::after{content:"";position:absolute;right:-28px;top:-28px;width:96px;height:96px;border-radius:50%;background:#ffffff24}
+[class*=st-key-kpi] [data-testid=stButton] button:hover{transform:translateY(-3px);box-shadow:0 8px 18px #0004}
+[class*=st-key-kpi] [data-testid=stButton] button:focus-visible{outline:3px solid #F59E0B;outline-offset:2px}
+[class*=st-key-kpi] button *{color:#fff!important;text-align:left}
+[class*=st-key-kpi] button>div,[class*=st-key-kpi] button>div>span{justify-content:flex-start;width:100%;gap:.55rem}
+[class*=st-key-kpi] button [data-testid=stIconMaterial]{font-size:1.4rem!important;background:#ffffff2e;border-radius:10px;padding:.4rem;width:auto!important;height:auto!important;line-height:1;overflow:visible;flex:none}
+[class*=st-key-kpi] button span:has(>[data-testid=stIconMaterial]){width:auto!important;height:auto!important;flex:none!important;margin:0!important}
+[class*=st-key-kpi] button p{font-size:.86rem;line-height:1.5;font-weight:600;white-space:normal;overflow:visible}
+[class*=st-key-kpi] button strong{font-size:1.28rem;font-weight:700;white-space:nowrap}
+@media(max-width:640px){[class*=st-key-kpi] [data-testid=stButton] button{min-height:104px;padding:.7rem}
+[class*=st-key-kpi] button p{font-size:.8rem} [class*=st-key-kpi] button strong{font-size:1.08rem}
+[class*=st-key-kpi] button [data-testid=stIconMaterial]{font-size:1.15rem!important;padding:.35rem}
+[class*=st-key-kpi] button>div,[class*=st-key-kpi] button>div>span{gap:.5rem}}
 [class*=st-key-rep] [data-testid=stButton] button,[class*=st-key-dash_] button,[class*=st-key-pick_] button[role=radio]{color:#fff!important;border:0!important;font-weight:600;box-shadow:0 1px 4px #0003}
 [class*=st-key-rep] [data-testid=stButton] button *,[class*=st-key-dash_] button *,[class*=st-key-pick_] button[role=radio] *{color:#fff!important}
 [class*=st-key-rep] [data-testid=stButton] button:hover,[class*=st-key-dash_] button:hover,[class*=st-key-pick_] button[role=radio]:hover{filter:brightness(1.15)}
@@ -610,7 +626,8 @@ def doc_page(kind):
     pm = calc.paid_map(db.rows("payment"))
     billed = {x for i in db.rows("invoice") for x in i.get("challans", [])}
     O = dict(invoice=["All", "Unpaid", "Paid"], challan=["All", "Not billed", "Billed"], job=["All", *calc.JOB_STATUS], quote=["All", "Open", "Accepted"])[kind]
-    w = st.segmented_control("Show", O, default="All", key=kind + "flt", label_visibility="collapsed") or "All"
+    SS.setdefault(kind + "flt", "All")
+    w = st.segmented_control("Show", O, key=kind + "flt", label_visibility="collapsed") or "All"
 
     def tag(r):
         if kind == "invoice":
@@ -1252,18 +1269,23 @@ def pg_dash():
         st.info("To begin: in **Settings > Numbers & rules** enter the invoice, challan and certificate numbers to start from. Then make the first invoice.")
     B, due = R.balances(), R.due(t, int(f["remind_days"]))
     billed = {x for i in inv for x in i.get("challans", [])}
-    K = st.container(key="kpi")
-    c = K.columns(4)
-    c[0].metric("Billed this month", "₹ " + inr(sum(i["total"] for i in inv if i["date"][:7] == mon), 0))
-    c[1].metric("Received this month", "₹ " + inr(sum(p["amount"] for p in pay if p["date"][:7] == mon), 0))
-    c[2].metric("Customer dues", "₹ " + inr(sum(b for b in B.values() if b > 0), 0))
-    c[3].metric(f"Work due in {f['remind_days']} days", len(due))
-    c = K.columns(4)
-    c[0].metric("Challans not billed", sum(x["id"] not in billed for x in db.rows("challan")))
-    c[1].metric("Jobs in workshop", sum(j.get("status") != "Delivered" for j in db.rows("job")))
-    c[2].metric("Certificates this month", sum(x["date"][:7] == mon for x in db.rows("cert")))
     it, q = R.stock_now()
-    c[3].metric("Low stock items", sum(R.level(i, q) == "LOW" for i in it if i.get("track")))
+    rs = lambda v: "₹ " + inr(v, 0)
+    cards = [("Billed this month", rs(sum(i["total"] for i in inv if i["date"][:7] == mon)), "receipt_long", "invoice"),
+             ("Received this month", rs(sum(p["amount"] for p in pay if p["date"][:7] == mon)), "payments", "payment"),
+             ("Customer dues", rs(sum(b for b in B.values() if b > 0)), "account_balance_wallet", "customer"),
+             (f"Work due in {f['remind_days']} days", len(due), "notifications_active", "due"),
+             ("Challans not billed", sum(x["id"] not in billed for x in db.rows("challan")), "local_shipping", "challan"),
+             ("Jobs in workshop", sum(j.get("status") != "Delivered" for j in db.rows("job")), "build", "job"),
+             ("Certificates this month", sum(x["date"][:7] == mon for x in db.rows("cert")), "verified", "certificate"),
+             ("Low stock items", sum(R.level(i, q) == "LOW" for i in it if i.get("track")), "inventory_2", "stock")]
+    with st.container(key="kpi"):
+        for z in (0, 4):
+            for n, (col, (l, v, ic, pg)) in enumerate(zip(st.columns(4), cards[z:z + 4]), z):
+                if col.button(f"{l}  \n**{v}**", key=f"kpi{n}", icon=f":material/{ic}:", width="stretch"):
+                    if pg == "challan":
+                        SS["challanflt"] = "Not billed"
+                    st.switch_page(PAGES[pg])
     a, b = st.columns(2)
     with a.container(border=True):
         st.markdown("##### Billed in the last 6 months")
