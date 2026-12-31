@@ -9,6 +9,8 @@ st.set_page_config("Rapid Fire Prevention", "logo.png", layout="wide")
 MENU = {"dashboard": "#7F1D1D", "due": "#B91C1C", "invoice": "#C2410C", "challan": "#9A3412", "certificate": "#15803D", "quotation": "#4D7C0F", "job": "#0F766E", "payment": "#0E7490",
         "customer": "#1D4ED8", "register": "#4338CA", "amc": "#6D28D9", "stock": "#7E22CE", "purchase": "#A21CAF", "expense": "#BE185D", "report": "#334155", "settings": "#475569"}
 NAV = "[data-testid=stSidebarNavLink]"
+COLORS = ["#B91C1C", "#1D4ED8", "#7E22CE", "#C2410C", "#0F766E", "#4338CA", "#15803D", "#0E7490", "#BE185D", "#92400E", "#A21CAF", "#9F1239", "#166534", "#334155"]
+PILLS = ["#1D4ED8", "#0F766E", "#15803D", "#C2410C", "#7E22CE", "#BE185D"]
 st.html("<style>" + f"""
 .block-container{{padding-top:2.6rem;max-width:1200px}}
 {NAV}{{background:#7F1D1D!important;border-radius:8px;margin:2px 0;padding:.4rem .7rem}} {NAV} *{{color:#fff!important;font-weight:600}}
@@ -18,7 +20,18 @@ st.html("<style>" + f"""
 [class*=st-key-row_]{{border-bottom:1px solid #E7E0DA;padding:.35rem 0 .5rem}}
 @media(max-width:640px){{.st-key-kpi [data-testid=stHorizontalBlock]{{flex-wrap:wrap;gap:.6rem}} .st-key-kpi [data-testid=stColumn]{{min-width:calc(50% - .4rem)!important;flex:1 1 calc(50% - .4rem)!important}}}}
 [class*=st-key-tot]{{background:#FFF6EE;border-radius:8px;padding:.6rem 1rem}}
-""" + "".join(f"{NAV}[href$='/{k}']{{background:{c}!important}}" for k, c in MENU.items()) + "</style>")
+""" + "".join(f"{NAV}[href$='/{k}']{{background:{c}!important}}" for k, c in MENU.items())
+        + "".join(f"[class*=st-key-rep{i}_] button{{background:{c}!important}}" for i, c in enumerate(COLORS))
+        + "".join(f".st-key-dash_{k} button{{background:{MENU[p]}!important}}" for k, p in (("invoice", "invoice"), ("challan", "challan"), ("cert", "certificate"), ("payment", "payment")))
+        + "".join(f"[class*=st-key-pick_] button[role=radio]:nth-of-type({i}){{background:{c}!important}}" for i, c in enumerate(PILLS, 1)) + """
+[class*=st-key-rep] [data-testid=stButton] button,[class*=st-key-dash_] button,[class*=st-key-pick_] button[role=radio]{color:#fff!important;border:0!important;font-weight:600;box-shadow:0 1px 4px #0003}
+[class*=st-key-rep] [data-testid=stButton] button *,[class*=st-key-dash_] button *,[class*=st-key-pick_] button[role=radio] *{color:#fff!important}
+[class*=st-key-rep] [data-testid=stButton] button:hover,[class*=st-key-dash_] button:hover,[class*=st-key-pick_] button[role=radio]:hover{filter:brightness(1.15)}
+[class*=st-key-rep][class*=_on] button,[class*=st-key-pick_] button[role=radio][aria-checked=true]{box-shadow:0 0 0 2px #fff,0 0 0 5px #F59E0B!important}
+[class*=st-key-xl_] button{background:#15803D!important} [class*=st-key-pf_] button{background:#B91C1C!important}
+[class*=st-key-xl_] button,[class*=st-key-pf_] button{border:0!important;font-weight:600} [class*=st-key-xl_] button *,[class*=st-key-pf_] button *{color:#fff!important}
+[class*=st-key-pick_] [role=radiogroup]{gap:.6rem;padding:5px}
+</style>""")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 STATES = ["24 Gujarat", "01 Jammu & Kashmir", "02 Himachal Pradesh", "03 Punjab", "04 Chandigarh", "05 Uttarakhand", "06 Haryana", "07 Delhi", "08 Rajasthan", "09 Uttar Pradesh",
           "10 Bihar", "11 Sikkim", "12 Arunachal Pradesh", "13 Nagaland", "14 Manipur", "15 Mizoram", "16 Tripura", "17 Meghalaya", "18 Assam", "19 West Bengal", "20 Jharkhand", "21 Odisha",
@@ -145,6 +158,7 @@ def find(rs, k, keys, ph="Search name or number"):
 
 def choice(label, o, k):
     """Button wali pasand; report badalne par bhi yaad rahe"""
+    k = "pick_" + k
     if k not in SS:
         SS[k] = SS["_last" + k] if SS.get("_last" + k) in o else o[0]
     SS["_last" + k] = st.pills(label, o, key=k, required=True)
@@ -176,8 +190,8 @@ def table(title, df, sub="", k="t"):
     st.dataframe(df, hide_index=True, width="stretch", column_config=cfg, placeholder="")
     f = firm()
     with st.container(horizontal=True):
-        st.download_button("Excel", docs.xlsx(title, df, f, sub), fname(title)[:-4] + ".xlsx", key=k + "x", icon=":material/table:", on_click="ignore")
-        st.download_button("PDF", docs.table_pdf(title, df, f, sub), fname(title), key=k + "f", icon=":material/picture_as_pdf:", on_click="ignore")
+        st.download_button("Excel", docs.xlsx(title, df, f, sub), fname(title)[:-4] + ".xlsx", key="xl_" + k, icon=":material/table:", on_click="ignore")
+        st.download_button("PDF", docs.table_pdf(title, df, f, sub), fname(title), key="pf_" + k, icon=":material/picture_as_pdf:", on_click="ignore")
 
 
 # ================================================================= customer
@@ -1105,8 +1119,8 @@ def pg_report():
          "Purchases": "shopping_cart", "Expenses": "account_balance_wallet", "Profit & loss": "trending_up", "GST (tax invoices)": "percent"}
     w = SS.get("rep", "Sales register")
     with st.container(horizontal=True, key="repbtn"):
-        for n, ic in O.items():
-            if st.button(n, key="rep_" + n, icon=f":material/{ic}:", type="primary" if n == w else "secondary"):
+        for i, (n, ic) in enumerate(O.items()):
+            if st.button(n, key=f"rep{i}_{'on' if n == w else 'off'}", icon=f":material/{ic}:"):
                 SS["rep"] = n
                 st.rerun()
     st.subheader(w)
@@ -1232,7 +1246,7 @@ def pg_dash():
     inv, pay, mon = db.rows("invoice"), db.rows("payment"), t.isoformat()[:7]
     with st.container(horizontal=True):
         for l, k, i in (("New invoice", "invoice", "receipt_long"), ("New challan", "challan", "local_shipping"), ("New certificate", "cert", "verified"), ("Receive payment", "payment", "payments")):
-            if st.button(l, icon=f":material/{i}:", type="primary" if k == "invoice" else "secondary"):
+            if st.button(l, icon=f":material/{i}:", key="dash_" + k):
                 edit(k, None, {}, {"cert": "certificate"}.get(k, k))
     if not inv:
         st.info("To begin: in **Settings > Numbers & rules** enter the invoice, challan and certificate numbers to start from. Then make the first invoice.")
