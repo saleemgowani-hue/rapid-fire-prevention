@@ -24,11 +24,18 @@ APP_ACTIVE = "yes"
 Settings > Numbers & rules me aakhri bill, challan, certificate ke baad ka number bharein > Items & Stock me rate aur opening stock > Customers (purana baaki ho to opening balance) > kaam shuru.
 
 ## Roz ka kaam
-Job Card (maal aaya) > Delivery Challan > Invoice (kai challan ek bill me) > Certificate apne aap > Payment > Due Reminders se agle saal ki refilling.
+Quotation / Proforma > Received Challan (maal aaya, spare extinguisher diya) > Delivery Challan > Invoice > Certificate > Due Date Tag > Payment > Due Reminders.
+Koi bhi step chhod sakte hain, har document alag se bhi banta hai. PO No. aur PO Date optional hain.
+
+## Due date
+Servicing 3 mahine, Refilling 12, HP testing 36, New supply 12. Settings > Due dates me mahine, kitne din pehle yaad dilana hai aur message badal sakte hain. Har document par tareekh alag se bhi badal sakti hai.
+
+## Signature
+Har employee ka apna login banayein (Settings > Users & signatures). Employee "My Signature" me safed kaagaz par kiye signature ki photo daale. Uski ID se bane har document par wahi signature aata hai. Signature backup file me nahi aata.
 
 ## Dhyan rakhein
 - GST: abhi sirf PAN hai, isliye "Bill of Supply" banta hai. Settings me GSTIN bharte hi Tax Invoice ka option aata hai. GST rate, HSN aur kaun sa bill banana hai, CA se confirm karein.
-- Hydro test ki muddat (CO2 5 saal, baaki 3 saal) Settings me hai; apne standard ke hisaab se confirm karke badal lein.
+- HP testing ki muddat sabhi type ke liye 36 mahine hai; CO2 ya kisi aur type ki alag ho to us document par tareekh badal dein.
 - Naam aur pata English me likhein.
 
 Software by SSG Softech Solution | 9993199719

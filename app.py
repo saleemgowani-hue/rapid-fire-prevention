@@ -1,15 +1,16 @@
 """Rapid Fire Prevention - fire extinguisher business management (SSG Softech Solution)."""
-import datetime as dt, re, time, urllib.parse
+import base64, datetime as dt, io, re, time, urllib.parse
 import altair as alt, pandas as pd, pypdfium2 as pdfium
 import streamlit as st
+from PIL import Image, ImageOps
 import calc, db, demo, docs, reports as R
 from calc import d_, ddmm, inr, qty, r2
 
 st.set_page_config("Rapid Fire Prevention", "logo.png", layout="wide")
-MENU = {"dashboard": "#7F1D1D", "due": "#B91C1C", "invoice": "#C2410C", "challan": "#9A3412", "certificate": "#15803D", "quotation": "#4D7C0F", "job": "#0F766E", "payment": "#0E7490",
+MENU = {"dashboard": "#7F1D1D", "due": "#B91C1C", "invoice": "#C2410C", "challan": "#9A3412", "certificate": "#15803D", "quotation": "#4D7C0F", "job": "#0F766E", "payment": "#0E7490", "tags": "#B45309", "signature": "#0369A1",
         "customer": "#1D4ED8", "register": "#4338CA", "amc": "#6D28D9", "stock": "#7E22CE", "purchase": "#A21CAF", "expense": "#BE185D", "backup": "#047857", "report": "#334155", "settings": "#475569"}
 NAV = "[data-testid=stSidebarNavLink]"
-COLORS = ["#B91C1C", "#1D4ED8", "#7E22CE", "#C2410C", "#0F766E", "#4338CA", "#15803D", "#0E7490", "#BE185D", "#92400E", "#A21CAF", "#9F1239", "#166534", "#334155"]
+COLORS = ["#B91C1C", "#1D4ED8", "#7E22CE", "#C2410C", "#0F766E", "#4338CA", "#15803D", "#0E7490", "#BE185D", "#92400E", "#A21CAF", "#9F1239", "#166534", "#334155", "#B45309"]
 KPIS = [("#C2410C", "#F0672A"), ("#166534", "#22A05A"), ("#9F1239", "#E0365F"), ("#6D28D9", "#9A5BF5"), ("#1E40AF", "#3B82F6"), ("#0F766E", "#14A396"), ("#A21CAF", "#D946CF"), ("#92400E", "#C98212")]
 PILLS = ["#1D4ED8", "#0F766E", "#15803D", "#C2410C", "#7E22CE", "#BE185D"]
 st.html("<style>" + f"""
@@ -23,7 +24,7 @@ st.html("<style>" + f"""
 [class*=st-key-tot]{{background:#FFF6EE;border-radius:8px;padding:.6rem 1rem}}
 """ + "".join(f"{NAV}[href$='/{k}']{{background:{c}!important}}" for k, c in MENU.items())
         + "".join(f"[class*=st-key-rep{i}_] button{{background:{c}!important}}" for i, c in enumerate(COLORS))
-        + "".join(f".st-key-dash_{k} button{{background:{MENU[p]}!important}}" for k, p in (("invoice", "invoice"), ("challan", "challan"), ("cert", "certificate"), ("payment", "payment"), ("backup", "backup")))
+        + "".join(f".st-key-dash_{k} button{{background:{MENU[p]}!important}}" for k, p in (("invoice", "invoice"), ("challan", "challan"), ("cert", "certificate"), ("payment", "payment"), ("backup", "backup"), ("quote", "quotation"), ("job", "job"), ("tags", "tags")))
         + "".join(f"[class*=st-key-pick_] button[role=radio]:nth-of-type({i}){{background:{c}!important}}" for i, c in enumerate(PILLS, 1))
         + "".join(f".st-key-kpi{i} button{{background:linear-gradient(135deg,{a} 35%,{b})!important}}" for i, (a, b) in enumerate(KPIS)) + """
 [class*=st-key-kpi] [data-testid=stButton] button{color:#fff!important;border:0!important;border-radius:16px;min-height:112px;justify-content:flex-start;padding:.8rem .75rem;box-shadow:0 4px 12px #0003;position:relative;overflow:hidden;transition:transform .15s,box-shadow .15s}
@@ -89,8 +90,89 @@ def newest(rs):
 
 
 def add(kind, d):
-    d = {**d, "by": me()["name"]}
+    d = {**d, "by": me()["name"], "by_id": SS["uid"]}
     return db.add(kind, d, PRE[kind])
+
+
+def signer(r=None):
+    """Jis ID se document bana uska signature aur naam (r None = abhi login wala)"""
+    U = by(db.rows("user"))
+    u = U.get(SS["uid"] if r is None else r.get("by_id")) or (next((x for x in U.values() if r and x["name"] == r.get("by")), None))
+    if u and u.get("sign"):
+        return dict(img=base64.b64decode(u["sign"]), name=u["name"])
+    if u and u["role"] != "Admin":
+        return dict(img=None, name=u["name"])
+    return docs.COMPANY
+
+
+def clean_sign(raw):
+    """Kaagaz par kiye signature ki photo: safed hissa hatao, kinare kaato, chhota karo"""
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, "white")
+        bg.alpha_composite(im)
+        im = bg
+    im = im.convert("RGB")
+    im.thumbnail((1400, 1400))
+    g = im.convert("L")
+    h, n, top = g.histogram(), 0, 255
+    for v in range(255, -1, -1):      # kaagaz ka rang = sabse halke aadhe pixel
+        n += h[v]
+        if n > g.width * g.height * .5:
+            top = v
+            break
+    dark = next(v for v in range(256) if sum(h[:v + 1]) >= max(20, g.width * g.height * .002))
+    hi, lo = top - max(18, (top - dark) * .35), dark + (top - dark) * .2
+    if top - dark < 40:
+        return None
+    al = g.point(lambda v: 255 if v <= lo else 0 if v >= hi else int(255 * (hi - v) / max(1, hi - lo)))
+    box = al.point(lambda v: 255 if v > 90 else 0).getbbox()
+    if not box or box[2] - box[0] < 15:
+        return None
+    im.putalpha(al)
+    im = im.crop(box)
+    im.thumbnail((420, 210))
+    b = io.BytesIO()
+    im.save(b, "PNG", optimize=True)
+    return base64.b64encode(b.getvalue()).decode()
+
+
+def sign_ui(u, k):
+    if u.get("sign"):
+        st.image(base64.b64decode(u["sign"]), width=200, caption=f"{u['name']}'s signature")
+    else:
+        st.caption("No signature yet. " + ("The company signature prints until then." if u["role"] == "Admin" else "The signature space stays blank until then."))
+    up = st.file_uploader("Signature photo (dark pen on plain white paper)", type=["png", "jpg", "jpeg"], key=k + "up" + str(SS.get(k + "n", 0)))
+    if up:
+        try:
+            s = clean_sign(up.getvalue())
+        except (OSError, ValueError, StopIteration):
+            s = None
+        if not s:
+            st.error("Signature could not be read. Take a clear photo with a dark pen on plain white paper.")
+        else:
+            st.image(base64.b64decode(s), width=200, caption="How it will print")
+            if st.button("Save signature", type="primary", key=k + "sv"):
+                db.put("user", u["id"], {**u, "sign": s})
+                SS[k + "n"] = SS.get(k + "n", 0) + 1
+                done("Signature saved.")
+    if u.get("sign") and st.button("Remove signature", key=k + "rm"):
+        db.put("user", u["id"], {x: y for x, y in u.items() if x != "sign"})
+        done("Signature removed.")
+
+
+def pg_sign():
+    st.title("My Signature")
+    st.caption("This signature prints on every quotation, challan, invoice, certificate, tag and receipt made from your login.")
+    sign_ui(me(), "ms")
+
+
+def due_msg(f, c, what, date):
+    t = f["due_msg"]
+    for a, b in (("{customer}", c.get("name", "")), ("{company}", f["name"]), ("{work}", what), ("{date}", ddmm(date)), ("{mobile}", f["mobile"])):
+        t = t.replace(a, b)
+    return t
 
 
 def remove(kind, r):
@@ -391,16 +473,47 @@ def item_quick(k, cost):
     cat = c[0].selectbox("Category", cats, cats.index("Spare Part") if cost else 0, key=k + "c")
     unit = c[1].selectbox("Unit", calc.UNITS, 2 if cost else 0, key=k + "u")
     et = cap = ""
-    if cat in ("Refilling", "New Extinguisher"):
+    if cat in ("Refilling", "New Extinguisher", "Service"):
         et = c[0].selectbox("Extinguisher type", calc.ETYPES, None, key=k + "e") or ""
         cap = c[1].text_input("Capacity", key=k + "p", placeholder="06 Kgs").strip()
     r = c[0].number_input("Purchase rate (₹)" if cost else "Sale rate (₹)", 0.0, key=k + "r", format="%.2f")
     return demo.item(nm, cat, et, cap, unit, 0 if cost else r, cat in ("Spare Part", "New Extinguisher"), cost=r if cost else 0.0)
 
 
+def ext_rows(k, init=None, sr=False, add_label="Add extinguisher type", qlabel="Quantity"):
+    """Extinguisher ki lines: type, capacity, qty (aur Sr. No.)"""
+    L = SS.setdefault(k + "_L", [{**x, "u": i} for i, x in enumerate(init or [])])
+    out = []
+    for x in L:
+        u = x["u"]
+        c = st.columns([2, 2, 1.3, 3, .6] if sr else [3, 3, 1.5, .6], vertical_alignment="bottom")
+        T = calc.ETYPES + ([x["type"]] if x.get("type") and x["type"] not in calc.ETYPES else [])
+        x["type"] = c[0].selectbox("Type", T, T.index(x["type"]) if x.get("type") else 0, key=f"{k}t{u}")
+        x["cap"] = c[1].text_input("Capacity", x.get("cap", ""), key=f"{k}c{u}", placeholder="06 Kgs").strip()
+        x["qty"] = int(c[2].number_input(qlabel, 1, 500, int(x.get("qty") or 1), key=f"{k}q{u}"))
+        if sr:
+            x["sr"] = c[3].text_input("Spare Sr. No.", x.get("sr", ""), key=f"{k}s{u}").strip()
+        if c[-1].button("", key=f"{k}x{u}", icon=":material/close:", help="Remove line"):
+            SS[k + "_L"] = [y for y in L if y["u"] != u]
+            st.rerun()
+        if x["cap"]:
+            out.append({z: y for z, y in x.items() if z != "u"})
+        else:
+            st.warning("Fill the capacity, otherwise this line is not saved.")
+    if st.button(add_label, key=k + "a", icon=":material/add:"):
+        L.append(dict(u=max([y["u"] for y in L] + [-1]) + 1))
+        st.rerun()
+    return out
+
+
 # ================================================================= quotation / job / challan / invoice
-DOC = dict(quote=("Quotations", "Quotation", "start_quote"), job=("Job Cards", "Job card", "start_job"), challan=("Delivery Challans", "Challan", "start_challan"),
+DOC = dict(quote=("Quotations & Proforma Invoices", "Quotation", "start_quote"), job=("Received Challans", "Received challan", "start_job"),
+           challan=("Delivery Challans", "Delivery challan", "start_challan"),
            invoice=("Invoices", "Invoice", "start_invoice"))
+
+
+def one_(kind, d):
+    return "Proforma invoice" if kind == "quote" and d.get("ptype") == "Proforma Invoice" else DOC[kind][1]
 
 
 def load_challans(k):
@@ -408,7 +521,12 @@ def load_challans(k):
     C = by(db.rows("challan"))
     keep = [x for x in SS.get(k + "_ln", []) if x.get("item") and not x.get("ch")]
     n = SS.get(k + "_un", 0) + 1
-    new = calc.merge_lines([C[i] for i in SS.get(k + "_chs", []) if i in C])
+    sel = [C[i] for i in SS.get(k + "_chs", []) if i in C]
+    new = calc.merge_lines(sel)
+    p = next((c for c in sel if c.get("po")), None)
+    if p and not SS.get(k + "po"):
+        SS[k + "po"] = p["po"]
+        SS[k + "pd"] = d_(p["po_date"]) if p.get("po_date") else None
     SS[k + "_ln"] = [{**x, "u": n + i, "ch": True} for i, x in enumerate(new)] + keep
     SS[k + "_un"] = n + len(new) + 1
     if not SS[k + "_ln"]:
@@ -433,16 +551,23 @@ def doc_form(kind):
     d, k, me_ = F["data"], f"{kind}{F['n']}", F["id"]
     title, one, start = DOC[kind]
     back(kind)
+    o = {}
+    if kind == "quote":
+        P = ["Quotation", "Proforma Invoice"]
+        o["ptype"] = d.get("ptype", P[0]) if me_ else st.segmented_control("Make", P, default=d.get("ptype", P[0]), key=k + "pt", required=True)
+        one = one_(kind, o)
+        start = "start_proforma" if o["ptype"] == P[1] else start
+    series = lambda z: [r for r in z if kind != "quote" or r.get("ptype", "Quotation") == o["ptype"]]
     st.subheader(("Edit " if me_ else "New ") + one.lower() + (f" {d['no']}" if me_ else ""))
-    rs = db.rows(kind)
+    rs = series(db.rows(kind))
     cust = cust_pick(k, d.get("cust"), clear_challans if kind == "invoice" else None, (k,) if kind == "invoice" else ())
     c = st.columns(3)
     with c[1]:
         date = date_in("Date *", d.get("date") or today().isoformat(), k + "dt") or today().isoformat()
     auto = calc.next_no(rs, f[start], date, f["fy_reset"])
-    no = c[0].text_input(one + " No. *", d.get("no") if me_ else auto, key=k + "no").strip()
+    no = c[0].text_input(one + " No. *", d.get("no") if me_ else auto, key=k + "no" + o.get("ptype", "")).strip()
     br = f["branches"] or [""]
-    o = dict(branch=c[2].selectbox("Branch", br, br.index(d["branch"]) if d.get("branch") in br else 0, key=k + "br"))
+    o["branch"] = c[2].selectbox("Branch", br, br.index(d["branch"]) if d.get("branch") in br else 0, key=k + "br")
     chs, tax = [], False
     if kind == "invoice":
         used = {x for i in rs if i["id"] != me_ for x in i.get("challans", [])}
@@ -452,15 +577,28 @@ def doc_form(kind):
                 SS[k + "_chs"] = [x for x in d.get("challans", []) if x in C]
             chs = st.multiselect("Bill these challans", list(C), format_func=lambda i: f"Challan {C[i]['no']} - {ddmm(C[i]['date'])} - ₹ {inr(C[i]['total'])}", key=k + "_chs",
                                  on_change=load_challans, args=(k,), help="Items of the selected challans come in below on their own. Change qty or rate if needed.")
-        if f["gstin"]:
-            tax = st.toggle("Tax invoice (charge GST)", d.get("tax", True), key=k + "tx")
+    if kind in ("invoice", "quote") and f["gstin"]:
+        tax = st.toggle("Tax invoice (charge GST)" if kind == "invoice" else "Add GST", d.get("tax", True), key=k + "tx")
     lines = lines_ui(k, d.get("lines"), kind != "job")
-    with st.expander("More details", expanded=kind == "job"):
+    if kind == "job":
+        st.markdown("**Spare extinguishers kept with the customer** (temporary, till theirs come back)")
+        o["spares"] = ext_rows(k + "sp", d.get("spares"), sr=True, add_label="Add spare extinguisher")
+        if not o["spares"]:
+            st.caption("No spare given? Leave it empty.")
+    with st.expander("PO No., vehicle and more details (optional)", expanded=kind == "job"):
         c = st.columns(3)
-        if kind != "quote":
-            o["vehicle"] = c[0].text_input("Vehicle No.", d.get("vehicle", ""), key=k + "vh").strip().upper()
-        if kind != "job":
-            o["po"] = c[1].text_input("Enquiry reference" if kind == "quote" else "Customer PO No.", d.get("po", ""), key=k + "po").strip()
+        if kind == "quote":
+            o["po"] = c[1].text_input("Enquiry reference", d.get("po", ""), key=k + "po").strip()
+        else:
+            z = {} if k + "po" in SS else dict(value=d.get("po", ""))
+            o["po"] = c[0].text_input("Customer PO No.", key=k + "po", **z).strip()
+            with c[1]:
+                if k + "pd" in SS:
+                    x = st.date_input("PO Date", min_value=dt.date(1990, 1, 1), max_value=dt.date(2100, 12, 31), format="DD/MM/YYYY", key=k + "pd")
+                    o["po_date"] = x.isoformat() if x else ""
+                else:
+                    o["po_date"] = date_in("PO Date", d.get("po_date", ""), k + "pd")
+            o["vehicle"] = c[2].text_input("Vehicle No.", d.get("vehicle", ""), key=k + "vh").strip().upper()
         if kind == "quote":
             with c[2]:
                 o["valid"] = date_in("Valid till", d.get("valid") or (d_(date) + dt.timedelta(30)).isoformat(), k + "vl")
@@ -472,7 +610,6 @@ def doc_form(kind):
                 o["expected"] = date_in("Ready by", d.get("expected", ""), k + "ex")
             o["status"] = c[2].selectbox("Status", calc.JOB_STATUS, calc.JOB_STATUS.index(d.get("status", "Received")), key=k + "ss")
             o["tech"] = c[0].text_input("Technician", d.get("tech", ""), key=k + "tc").strip()
-            o["loaner"] = c[1].number_input("Standby extinguishers given", 0, value=int(d.get("loaner") or 0), key=k + "lo")
             o["srnos"] = st.text_area("Extinguisher serial numbers / condition", d.get("srnos", ""), key=k + "sr", height=80).strip()
         else:
             o["discount"] = c[0].number_input("Discount (₹)", 0.0, value=float(d.get("discount") or 0), key=k + "di", format="%.2f")
@@ -481,25 +618,41 @@ def doc_form(kind):
     pos = (cust or {}).get("state") or STATES[0]
     o.update(tax=tax, pos=pos if tax else "", inter=bool(tax and pos[:2] != f["gstin"][:2]))
     T = calc.totals({**o, "lines": lines})
-    oldc, rec, mode, mk = None, 0.0, "", False
+    oldc, rec, mode, mk, sback = None, 0.0, "", False, False
+    src = db.get(*d["from"]) if d.get("from") and not me_ else None
+    if src and d["from"][0] == "job" and calc.spare_qty(src) and not src.get("spare_back"):
+        sback = st.checkbox(f"Spare extinguishers taken back from the customer: {calc.spare_text(src)}", True, key=k + "sb")
+    cr = calc.cert_rows(lines, db.rows("item")) if kind in ("invoice", "challan") else []
+    if kind in ("invoice", "challan"):
+        o.update(work="", done_on="", next_due="")
     if kind == "invoice":
         oldc = next((x for x in db.rows("cert") if me_ and x.get("inv") == me_), None)
-        cr = calc.cert_rows(lines, db.rows("item"))
         c = st.columns(3)
         if not me_:
             rec = c[0].number_input("Amount received now (₹)", 0.0, key=k + "rc", format="%.2f")
             mode = c[1].selectbox("Received by", calc.MODES, key=k + "md")
-        if cr:
+    if cr:
+        g = calc.guess_work(lines, db.rows("item"))
+        was = oldc or dict(work=d.get("work"), date=d.get("done_on"), next=d.get("next_due"))
+        st.markdown("**Next due date** (for the tag, the certificate and the reminder)")
+        c = st.columns(3)
+        w0 = was["work"] if was.get("work") in calc.WORKS else g
+        wk = c[0].selectbox("Work done", calc.WORKS, calc.WORKS.index(w0), key=k + "wk" + g)
+        with c[1]:
+            cdt = date_in("Work done on", was.get("date") or date, k + "cd" + ("" if was.get("date") else date)) or date
+        with c[2]:
+            nx = date_in("Next due on", was.get("next", "") if was.get("work") == wk and was.get("date") == cdt else calc.due_on(cdt, calc.TRACK[wk], f), k + "nx" + cdt + wk,
+                         help="Set from the months in Settings. Change it here if this customer's date is different. Empty = no reminder.")
+        o.update(work=wk, done_on=cdt, next_due=nx)
+        st.caption("Extinguishers: " + ", ".join(f"{r['type']} {r['cap']} x {r['qty']}" for r in cr))
+        if kind == "invoice":
             mk = st.checkbox("Update its certificate too" if oldc else "Make the certificate too", True, key=k + "mk",
-                             help="Type, capacity and quantity are taken from the refilling / new extinguisher items.")
+                             help="Type, capacity and quantity are taken from the refilling, new extinguisher and service items.")
             if mk:
-                c = st.columns(3)
+                c = st.columns(2)
                 nc = next_cert(no, date, f)
                 cno = c[0].text_input("Certificate No.", oldc["no"] if oldc else nc, key=k + "cn" + ("" if oldc else no)).strip()
-                with c[1]:
-                    cdt = date_in("Serviced on", oldc["date"] if oldc else date, k + "cd" + ("" if oldc else date)) or date
-                srn = c[2].text_input("Extinguisher Sr. No.", oldc.get("srno", "") if oldc else "", key=k + "cs").strip()
-                st.caption("Certificate: " + ", ".join(f"{r['type']} {r['cap']} x {r['qty']}" for r in cr) + f" | Next due {ddmm(calc.next_due(cdt))}")
+                srn = c[1].text_input("Extinguisher Sr. No.", oldc.get("srno", "") if oldc else "", key=k + "cs").strip()
     if kind != "job":
         with st.container(key="tot"):
             t = f"Sub total ₹ {inr(T['sub'])}" + (f" | Discount ₹ {inr(T['discount'])}" if T["discount"] else "") + (f" | Transport ₹ {inr(T['freight'])}" if T["freight"] else "")
@@ -507,7 +660,7 @@ def doc_form(kind):
             st.markdown(f"#### Total ₹ {inr(T['total'])}\n{t}")
     if not st.button("Save " + one.lower(), type="primary", icon=":material/save:", key=k + "save"):
         return
-    fresh = db.rows(kind, fresh=True)
+    fresh = series(db.rows(kind, fresh=True))
     if not me_ and no == auto:
         no = calc.next_no(fresh, f[start], date, f["fy_reset"])
     e = []
@@ -523,6 +676,10 @@ def doc_form(kind):
         e.append("Discount is more than the bill amount.")
     if rec > T["total"]:
         e.append(f"Received amount is more than the bill total ₹ {inr(T['total'])}.")
+    if cr and nx and nx <= cdt:
+        e.append("Next due date must be after the work date.")
+    if mk and not nx:
+        e.append("The certificate needs a next due date.")
     if mk:
         cno = next_cert(no, date, f, True) if not oldc and cno == nc else cno
         if not cno:
@@ -537,6 +694,8 @@ def doc_form(kind):
     if kind == "invoice":
         z = sorted((C[i] for i in chs), key=lambda x: x["date"])
         out.update(challans=chs, chno=" & ".join(str(x["no"]) for x in z), chdate=" & ".join(dict.fromkeys(ddmm(x["date"]) for x in z)), certno=cno if mk else d.get("certno", "") if oldc else "")
+    if out.get("next_due") != d.get("next_due"):
+        out.pop("done", None)
     if me_:
         db.put(kind, me_, out)
         id_ = me_
@@ -547,14 +706,14 @@ def doc_form(kind):
         add("payment", dict(no=calc.next_no(db.rows("payment", fresh=True), f["start_payment"], date, f["fy_reset"]), date=date, cust=cust["id"], cname=cust["name"], inv=id_, amount=r2(rec),
                             mode=mode, ref="", note=""))
     if mk:
-        x = {**(oldc or {"work": calc.WORKS[0], "cyl": []}), "no": cno, "date": cdt, "next": calc.next_due(cdt), "cust": cust["id"], "cname": cust["name"], "caddr": cust.get("address", ""),
+        x = {**(oldc or {"cyl": []}), "work": wk, "no": cno, "date": cdt, "next": nx, "cust": cust["id"], "cname": cust["name"], "caddr": cust.get("address", ""),
              "rows": cr, "inv": id_, "invno": no, "srno": srn}
+        if oldc and oldc["next"] != nx:
+            x.pop("done", None)
         db.put("cert", oldc["id"], x) if oldc else add("cert", x)
-    if d.get("from") and not me_:      # job card / quotation se bana
-        s, sid = d["from"]
-        y = db.get(s, sid)
-        if y:
-            db.put(s, sid, {**y, "status": "Delivered" if s == "job" else "Accepted"})
+    if src:      # received challan / quotation se bana
+        s = d["from"][0]
+        db.put(s, src["id"], {**src, "status": "Delivered" if s == "job" else "Accepted", **(dict(spare_back=date) if sback else {})})
     close(kind, f"{one} {no} saved." + (f" Certificate {cno} is ready too." if mk else ""), id_)
 
 
@@ -568,15 +727,16 @@ def convert(r, src, to):
             lr = last_rate(r["cust"], x["item"])
             rate = float(M.get(x["item"].lower(), {}).get("rate", 0)) if lr is None else lr
         L.append({**x, "rate": rate})
-    edit(to, None, {**{k: r.get(k) for k in ("cust", "branch", "discount", "freight", "vehicle") if r.get(k)}, "lines": L, "from": [src, r["id"]]}, to)
+    ks = ("cust", "branch", "discount", "freight", "vehicle") + (("po", "po_date") if src == "job" else ())
+    edit(to, None, {**{k: r.get(k) for k in ks if r.get(k)}, "lines": L, "from": [src, r["id"]]}, to)
 
 
 def doc_view(kind, r):
-    f, one = firm(), DOC[kind][1]
+    f, one = firm(), one_(kind, r)
     back(kind)
     rec = calc.paid_map(db.rows("payment")).get(r["id"], 0.0) if kind == "invoice" else 0.0
     copy = st.segmented_control("Copy", ["ORIGINAL FOR RECIPIENT", "DUPLICATE COPY", "OFFICE COPY"], default="ORIGINAL FOR RECIPIENT") if kind == "invoice" else ""
-    pdf = docs.bill_pdf(kind, r, f, rec, kind != "job", copy or "")
+    pdf = docs.bill_pdf(kind, r, f, rec, kind != "job", copy or "", signer(r))
     st.subheader(f"{one} {r['no']} - {r['cname']}")
     bal = r2(r["total"] - rec)
     if kind == "invoice":
@@ -597,19 +757,33 @@ def doc_view(kind, r):
                 SS.pop("cert_form", None)
                 st.switch_page(PAGES["certificate"])
             if not ct and st.button("Make certificate", icon=":material/verified:"):
-                edit("cert", None, dict(cust=r["cust"], inv=r["id"], invno=r["no"], date=r["date"], no=r["no"], rows=calc.cert_rows(r["lines"], db.rows("item"))), "certificate")
+                edit("cert", None, dict(cust=r["cust"], inv=r["id"], invno=r["no"], date=r.get("done_on") or r["date"], no=next_cert(r["no"], r["date"], f), work=r.get("work"),
+                                              next=r.get("next_due"), rows=calc.cert_rows(r["lines"], db.rows("item"))), "certificate")
             if bal > 0 and st.button("Receive payment", icon=":material/payments:"):
                 edit("payment", None, dict(cust=r["cust"], inv=r["id"], amount=bal), "payment")
+        if kind in ("invoice", "challan") and r.get("next_due") and st.button("Due date tags", icon=":material/sell:"):
+            make_tags(r["cust"], r["work"], r["done_on"], r["next_due"], calc.cert_rows(r["lines"], db.rows("item")), (ct or {}).get("srno", ""))
+        if kind == "job" and calc.spare_qty(r) and st.button("Spares still with customer" if r.get("spare_back") else "Spares received back", icon=":material/undo:"):
+            db.put("job", r["id"], {**r, "spare_back": "" if r.get("spare_back") else today().isoformat()})
+            done("Spare extinguishers updated.")
+        if kind == "quote" and st.button("Make received challan", icon=":material/build:"):
+            convert(r, kind, "job")
         if kind == "challan" and not any(r["id"] in i.get("challans", []) for i in db.rows("invoice")) and st.button("Make invoice", icon=":material/receipt_long:"):
-            edit("invoice", None, dict(cust=r["cust"], branch=r.get("branch"), challans=[r["id"]], lines=[{**x, "ch": True} for x in r["lines"]], po=r.get("po", ""),
+            edit("invoice", None, dict(cust=r["cust"], branch=r.get("branch"), challans=[r["id"]], lines=[{**x, "ch": True} for x in r["lines"]], po=r.get("po", ""), po_date=r.get("po_date", ""),
+                                       work=r.get("work"), done_on=r.get("done_on"), next_due=r.get("next_due"),
                                        discount=r.get("discount"), freight=r.get("freight")), "invoice")
         if kind in ("quote", "job"):
-            if st.button("Make challan", icon=":material/local_shipping:"):
+            if st.button("Make delivery challan", icon=":material/local_shipping:"):
                 convert(r, kind, "challan")
             if st.button("Make invoice", icon=":material/receipt_long:"):
                 convert(r, kind, "invoice")
     st.caption("To send on WhatsApp: download the PDF, press WhatsApp, then attach the PDF in the chat.")
     preview(pdf)
+
+
+def make_tags(cust, work, last, nx, rows, srs="", cyl=()):
+    SS["tag_pre"] = dict(cust=cust, work=work, last=last, next=nx, rows=rows, srs=srs, cyl=list(cyl), n=time.time_ns())
+    st.switch_page(PAGES["tags"])
 
 
 def doc_page(kind):
@@ -620,12 +794,15 @@ def doc_page(kind):
         return doc_view(kind, v)
     title, one, _ = DOC[kind]
     st.title(title)
-    if st.button("New " + one.lower(), type="primary", icon=":material/add:"):
-        edit(kind)
+    with st.container(horizontal=True):
+        if st.button("New " + one.lower(), type="primary", icon=":material/add:"):
+            edit(kind)
+        if kind == "quote" and st.button("New proforma invoice", type="primary", icon=":material/add:"):
+            edit(kind, None, dict(ptype="Proforma Invoice"))
     rs = newest(db.rows(kind))
     pm = calc.paid_map(db.rows("payment"))
     billed = {x for i in db.rows("invoice") for x in i.get("challans", [])}
-    O = dict(invoice=["All", "Unpaid", "Paid"], challan=["All", "Not billed", "Billed"], job=["All", *calc.JOB_STATUS], quote=["All", "Open", "Accepted"])[kind]
+    O = dict(invoice=["All", "Unpaid", "Paid"], challan=["All", "Not billed", "Billed"], job=["All", *calc.JOB_STATUS, "Spare not returned"], quote=["All", "Open", "Accepted", "Proforma"])[kind]
     SS.setdefault(kind + "flt", "All")
     w = st.segmented_control("Show", O, key=kind + "flt", label_visibility="collapsed") or "All"
 
@@ -634,13 +811,15 @@ def doc_page(kind):
             return "Paid" if r2(r["total"] - pm.get(r["id"], 0)) < 1 else "Unpaid"
         return ("Billed" if r["id"] in billed else "Not billed") if kind == "challan" else r.get("status") or "Open"
 
-    rs = find([r for r in rs if w in ("All", tag(r))], kind, ("no", "cname", "cmob", "vehicle", "srnos"))
+    out_ = lambda r: kind == "job" and calc.spare_qty(r) and not r.get("spare_back")
+    rs = find([r for r in rs if w in ("All", tag(r)) or (w == "Spare not returned" and out_(r)) or (w == "Proforma" and r.get("ptype") == "Proforma Invoice")], kind, ("no", "cname", "cmob", "vehicle", "srnos"))
     if not rs:
         st.info(f"Nothing here yet. Use New {one.lower()} to make one.")
     COL = {"Paid": "green", "Billed": "green", "Accepted": "green", "Delivered": "green", "Unpaid": "red", "Not billed": "orange", "Ready": "blue"}
     for r in pager(rs, kind):
         t = tag(r)
-        x = f"**{r['no']}** | {ddmm(r['date'])} | :{COL.get(t, 'gray')}-badge[{t}]  \n{r['cname']}"
+        x = f"**{r['no']}** | {ddmm(r['date'])} | :{COL.get(t, 'gray')}-badge[{t}]" + (" :blue-badge[Proforma]" if r.get("ptype") == "Proforma Invoice" else "")
+        x += (f" :orange-badge[{calc.spare_qty(r)} spare with customer]" if out_(r) else "") + f"  \n{r['cname']}"
         if kind == "invoice":
             x += f" | ₹ {inr(r['total'])}" + (f" | Balance ₹ {inr(r['total'] - pm.get(r['id'], 0))}" if t == "Unpaid" else "")
         elif kind != "job":
@@ -675,14 +854,14 @@ def pg_cert():
         d, k, me_ = F["data"], f"cert{F['n']}", F["id"]
         st.subheader("Edit certificate" if me_ else "New certificate")
         cust = cust_pick(k, d.get("cust"))
+        wk = st.selectbox("Work done", calc.WORKS, calc.WORKS.index(d["work"]) if d.get("work") in calc.WORKS else 0, key=k + "w")
         c = st.columns(4)
         with c[1]:
             date = date_in("Serviced on *", d.get("date") or today().isoformat(), k + "d") or today().isoformat()
         no = c[0].text_input("Certificate No. *", d.get("no") or calc.next_no(db.rows("cert"), f["start_cert"], date, f["fy_reset"]), key=k + "n").strip()
         with c[2]:
-            nx = date_in("Next due on *", d.get("next") if me_ and date == d.get("date") else calc.next_due(date), k + "x" + date)
+            nx = date_in("Next due on *", d["next"] if d.get("next") and date == d.get("date") and wk == d.get("work") else calc.due_on(date, calc.TRACK[wk], f), k + "x" + date + wk)
         invno = c[3].text_input("Invoice No.", d.get("invno", ""), key=k + "i").strip()
-        wk = st.selectbox("Work done", calc.WORKS, calc.WORKS.index(d["work"]) if d.get("work") in calc.WORKS else 0, key=k + "w")
         Q = by([q for q in db.rows("cylinder") if cust and q["cust"] == cust["id"]])
         cyl = []
         if Q:
@@ -696,10 +875,7 @@ def pg_cert():
             for i in cyl:
                 m[(Q[i]["etype"], Q[i]["cap"])] = m.get((Q[i]["etype"], Q[i]["cap"]), 0) + 1
             base = [dict(type=a, cap=b, qty=n) for (a, b), n in m.items()]
-        g = st.data_editor(pd.DataFrame(base, columns=["type", "cap", "qty"]), num_rows="dynamic", hide_index=True, key=k + "g" + ("" if d.get("rows") else str(len(cyl))), width="stretch",
-                           column_config={"type": st.column_config.SelectboxColumn("Type", options=sorted({*calc.ETYPES, *(r["type"] for r in base)}), required=True),
-                                          "cap": st.column_config.TextColumn("Capacity (e.g. 06 Kgs)", required=True), "qty": st.column_config.NumberColumn("Quantity", min_value=1, step=1, required=True)})
-        rows = [dict(type=str(r["type"]), cap=str(r["cap"]).strip(), qty=int(r["qty"])) for r in g.to_dict("records") if r["type"] and r["cap"] and r["qty"] == r["qty"] and r["qty"]]
+        rows = ext_rows(k + "g" + ("" if d.get("rows") else str(len(cyl))), base)
         sr = st.text_input("Extinguisher Sr. No.", d.get("srno") or ", ".join(Q[i]["sr"] for i in cyl), key=k + "s" + ("" if d.get("srno") else str(len(cyl)))).strip()
         if st.button("Save certificate", type="primary", icon=":material/save:"):
             e = []
@@ -718,6 +894,8 @@ def pg_cert():
             if not e:
                 o = {**d, "no": no, "date": date, "next": nx, "invno": invno, "work": wk, "cyl": cyl, "rows": rows, "srno": sr, "cust": cust["id"], "cname": cust["name"],
                      "caddr": cust.get("address", "")}
+                if nx != d.get("next"):
+                    o.pop("done", None)
                 if me_:
                     db.put("cert", me_, o)
                     id_ = me_
@@ -726,14 +904,14 @@ def pg_cert():
                 iv = db.get("invoice", d.get("inv"))
                 if iv and iv.get("certno") != no:
                     db.put("invoice", iv["id"], {**iv, "certno": no})
-                db.put_many([("cylinder", i, "", {**Q[i], "last": date, "next": nx}) for i in cyl if date >= Q[i].get("last", "")])
+                db.put_many([("cylinder", i, "", worked(Q[i], calc.TRACK[wk], date, f, nx)) for i in cyl])
                 close("cert", f"Certificate {no} saved.", id_)
         return
     v = db.get("cert", SS.get("cert_view"))
     if v:
         back("cert")
         Q = by(db.rows("cylinder"))
-        pdf = docs.cert_pdf(v, f, [Q[i] for i in v.get("cyl", []) if i in Q])
+        pdf = docs.cert_pdf(v, f, [Q[i] for i in v.get("cyl", []) if i in Q], signer(v))
         st.subheader(f"Certificate {v['no']} - {v['cname']}")
         cu = db.get("customer", v["cust"]) or {}
         with st.container(horizontal=True):
@@ -741,6 +919,8 @@ def pg_cert():
             wa(cu.get("mobile"), f"Dear {v['cname']},\nYour fire extinguisher certificate No. {v['no']} dated {ddmm(v['date'])} is ready.\nNext due: {ddmm(v['next'])}\nThank you,\n{f['name']}\n{f['mobile']}")
             if st.button("Edit", icon=":material/edit:"):
                 edit("cert", v["id"], v)
+            if st.button("Due date tags", icon=":material/sell:"):
+                make_tags(v["cust"], v.get("work") or calc.WORKS[0], v["date"], v["next"], v["rows"], v.get("srno", ""), v.get("cyl", []))
         preview(pdf)
         return
     st.title("Certificates")
@@ -799,7 +979,7 @@ def pg_payment():
         back("payment")
         i = I.get(v.get("inv"))
         bal = r2(i["total"] - calc.paid_map(db.rows("payment")).get(i["id"], 0)) if i else None
-        pdf = docs.receipt_pdf(v, f, i["no"] if i else "", bal)
+        pdf = docs.receipt_pdf(v, f, i["no"] if i else "", bal, signer(v))
         with st.container(horizontal=True):
             st.download_button("Download receipt", pdf, fname("Receipt", v["no"], v["cname"]), type="primary", icon=":material/download:", on_click="ignore")
             wa((db.get("customer", v["cust"]) or {}).get("mobile"), f"Dear {v['cname']},\nWe have received Rs. {inr(v['amount'])} by {v['mode']} on {ddmm(v['date'])}." +
@@ -821,7 +1001,10 @@ def pg_payment():
 def pg_due():
     f = firm()
     st.title("Due Reminders")
-    n = st.segmented_control("Show work due in", [7, 15, 30, 60, 90], default=30, format_func=lambda x: f"{x} days") or 30
+    O = sorted({7, 15, 30, 60, 90, int(f["remind_days"])})
+    n = st.segmented_control("Show work due in", O, default=int(f["remind_days"]), format_func=lambda x: f"{x} days") or int(f["remind_days"])
+    st.caption(f"Servicing {f['due_service']} months | Refilling {f['due_refill']} months | HP testing {f['due_hpt']} months | New supply {f['due_new']} months. "
+               "Admin can change these and the message in Settings > Due dates.")
     C, x = by(db.rows("customer")), R.due(today(), n)
     if not x:
         st.success(f"Nothing is due in the next {n} days.")
@@ -832,7 +1015,7 @@ def pg_due():
             z = f":red-badge[{-left} days late]" if left < 0 else ":red-badge[Today]" if not left else f":orange-badge[{left} days left]"
             a.markdown(f"**{c.get('name', 'Customer deleted')}** {z}  \n{what} | {ddmm(date)}")
             with b.container(horizontal=True, horizontal_alignment="right"):
-                wa(c.get("mobile"), f"Dear {c.get('name', '')},\nReminder from {f['name']}:\n{what}\nDue date: {ddmm(date)}\nPlease confirm a suitable day for our visit.\nMobile: {f['mobile']}", k=i)
+                wa(c.get("mobile"), due_msg(f, c, what, date), "Send message", k=i)
                 if kind != "cylinder" and st.button("Done", key=f"dn{kind}{id_}", icon=":material/check:"):
                     if kind == "visit":
                         m = db.get("amc", id_.split("|")[0])
@@ -846,8 +1029,59 @@ def pg_due():
 
 
 # ================================================================= extinguisher register
-def hpt_years(t, f):
-    return int(f["hpt_co2"] if t == "CO2" else f["hpt_default"])
+def worked(q, track, date, f, nx=""):
+    """Cylinder par kaam hua: uski tareekh aur agli due. Purani tareekh naye kaam ko nahi badalti."""
+    a, b = {"service": ("svc", "svc_next"), "hpt": ("hpt", "hpt_next")}.get(track, ("last", "next"))
+    q = dict(q)
+    if date >= (q.get(a) or ""):
+        q.update({a: date, b: nx or calc.due_on(date, track, f)})
+    if track != "service" and q.get("svc_next") and date >= q.get("svc", ""):
+        q.update(svc=date, svc_next=calc.due_on(date, "service", f))
+    return q
+
+
+def cyl_tag(q, track, names):
+    a, b = {"service": ("svc", "svc_next"), "hpt": ("hpt", "hpt_next")}.get(track, ("last", "next"))
+    ex = [(t, q.get(z, "")) for t, z, tr in (("Refill due", "next", "refill"), ("Service due", "svc_next", "service"), ("HP test due", "hpt_next", "hpt")) if tr != track and q.get(z)]
+    return dict(sr=q["sr"], cname=names.get(q["cust"], ""), loc=q.get("loc", ""), etype=q["etype"], cap=q["cap"], track=track, last=q.get(a, ""), next=q.get(b, ""), extra=ex)
+
+
+def pg_tags():
+    f = firm()
+    st.title("Due Date Tags")
+    d = SS.get("tag_pre", {})
+    k = f"tag{d.get('n', 0)}"
+    cust = cust_pick(k, d.get("cust"))
+    c = st.columns(3)
+    wk = c[0].selectbox("Work done", calc.WORKS, calc.WORKS.index(d["work"]) if d.get("work") in calc.WORKS else 0, key=k + "w")
+    tr = calc.TRACK[wk]
+    with c[1]:
+        last = date_in("Work done on", d.get("last") or today().isoformat(), k + "l") or today().isoformat()
+    with c[2]:
+        nx = date_in("Due date", d["next"] if d.get("next") and last == d.get("last") and wk == d.get("work") else calc.due_on(last, tr, f), k + "x" + last + wk, help="Filled from Settings; change it if needed.")
+    Q = by([q for q in db.rows("cylinder") if cust and q["cust"] == cust["id"] and q.get("status", "Active") == "Active"])
+    pick = []
+    if Q:
+        pick = st.multiselect("From the extinguisher register (optional)", list(Q), [x for x in d.get("cyl", []) if x in Q], key=k + "q" + cust["id"],
+                              format_func=lambda i: f"{Q[i]['sr']} - {Q[i]['etype']} {Q[i]['cap']} {Q[i].get('loc', '')}")
+    nm = (cust or {}).get("name", "")
+    if pick:
+        tags = [{**cyl_tag(Q[i], tr, {cust["id"]: nm}), "last": last, "next": nx} for i in pick]
+    else:
+        rows = ext_rows(k + "g", d.get("rows") or [dict(type="ABC", cap="06 Kgs", qty=1)], qlabel="Tags")
+        s = calc.serials(st.text_input("Extinguisher Sr. Nos. (e.g. 314 to 324, RF-7)", d.get("srs", ""), key=k + "s", help="Given to the tags in order. Without a number, a blank line prints to fill by hand."))
+        L = [(r["type"], r["cap"]) for r in rows for _ in range(r["qty"])]
+        if len(s) > 1 and len(s) != len(L):
+            st.warning(f"{len(s)} serial numbers for {len(L)} tags. Please check.")
+        tags = [dict(sr=s[i] if i < len(s) else "", cname=nm, loc="", etype=t, cap=z, track=tr, last=last, next=nx) for i, (t, z) in enumerate(L)]
+    s0 = st.number_input("Start from tag position (if the sheet is partly used)", 1, 10, 1, width=260)
+    if not cust or not tags or not nx:
+        st.info("Choose the customer, due date and quantity to get the tags.")
+        return
+    pdf = docs.tags_pdf(tags, f, s0, signer())
+    st.download_button(f"Download {len(tags)} tags", pdf, fname("Due_date_tags", nm), type="primary", icon=":material/download:", on_click="ignore")
+    st.caption("10 tags on one A4 sheet. Print at 100% size on sticker paper or thick paper.")
+    preview(pdf)
 
 
 def pg_register():
@@ -869,11 +1103,15 @@ def pg_register():
         with c[0]:
             last = date_in("Last refilled", d.get("last") or today().isoformat(), k + "d")
         with c[1]:
-            nx = date_in("Next refill due", d.get("next") if me_ and last == d.get("last") else calc.next_due(last) if last else "", k + "n" + last)
+            nx = date_in("Next refill due", d.get("next") if me_ and last == d.get("last") else calc.due_on(last, "refill", f) if last else "", k + "n" + last)
         with c[2]:
             h = date_in("Last hydro test (HPT)", d.get("hpt", ""), k + "h")
         with c[0]:
-            hn = date_in("Next hydro test due", d.get("hpt_next") if me_ and h == d.get("hpt") else calc.next_due(h, 12 * hpt_years(ty, f)) if h else "", k + "hn" + h + ty)
+            hn = date_in("Next hydro test due", d.get("hpt_next") if me_ and h == d.get("hpt") else calc.due_on(h, "hpt", f) if h else "", k + "hn" + h)
+        with c[1]:
+            sv = date_in("Last serviced", d.get("svc", ""), k + "sv")
+        with c[2]:
+            sn = date_in("Next servicing due", d.get("svc_next") if me_ and sv == d.get("svc") else calc.due_on(sv, "service", f) if sv else "", k + "sn" + sv)
         stt = c[1].selectbox("Status", ["Active", "Condemned", "Removed"], ["Active", "Condemned", "Removed"].index(d.get("status", "Active")), key=k + "st")
         if st.button("Save", type="primary", icon=":material/save:"):
             m = re.fullmatch(r"(.*?)(\d+)", sr)
@@ -886,7 +1124,7 @@ def pg_register():
             elif any(s.lower() in have for s in srs):
                 st.error("Already in this customer's register: " + ", ".join(s for s in srs if s.lower() in have)[:120])
             else:
-                o = dict(cust=cust["id"], etype=ty, cap=cap, loc=loc, make=mk, last=last, next=nx, hpt=h, hpt_next=hn, status=stt)
+                o = dict(cust=cust["id"], etype=ty, cap=cap, loc=loc, make=mk, last=last, next=nx, hpt=h, hpt_next=hn, svc=sv, svc_next=sn, status=stt)
                 if me_:
                     db.put("cylinder", me_, {**d, **o, "sr": sr})
                 else:
@@ -903,24 +1141,31 @@ def pg_register():
     if not rs:
         st.info("No extinguishers here yet. Keep each extinguisher's serial, location and dates here to print stickers and get HPT reminders.")
         return
-    with st.expander("Refill many together / print stickers"):
+    with st.expander("Update many together / print due date tags"):
         pick = st.multiselect("Extinguishers", [q["id"] for q in rs], format_func=lambda i: next(f"{q['sr']} - {q['etype']} {q['cap']}" for q in rs if q["id"] == i), placeholder="Blank = all in the list below")
         sel = [q for q in rs if not pick or q["id"] in pick]
-        a, b = st.columns(2)
-        with a:
-            rd = date_in("Refilled on", today().isoformat(), "cyrd")
-            hp = st.checkbox("Hydro test (HPT) also done on this date")
-            if st.button(f"Mark {len(sel)} as refilled", disabled=not rd):
-                db.put_many([("cylinder", q["id"], "", {**q, "last": rd, "next": calc.next_due(rd), **(dict(hpt=rd, hpt_next=calc.next_due(rd, 12 * hpt_years(q["etype"], f))) if hp else {})}) for q in sel])
+        x, y = st.columns(2)
+        with x:
+            wd = st.pills("Work done", ["service", "refill", "hpt"], selection_mode="multi", default=["refill"], format_func=calc.DUE_NAME.get)
+            rd = date_in("Done on", today().isoformat(), "cyrd")
+            if st.button(f"Update {len(sel)} extinguishers", disabled=not (rd and wd)):
+                out = []
+                for q in sel:
+                    for t in wd:
+                        q = worked(q, t, rd, f)
+                    out.append(("cylinder", q["id"], "", q))
+                db.put_many(out)
                 done(f"{len(sel)} extinguishers updated.")
-        with b:
-            s0 = st.number_input("Start from sticker position (used sheet)", 1, 10, 1)
-            st.download_button(f"Download {len(sel)} stickers", lambda: docs.stickers_pdf(sel, f, {i: c["name"] for i, c in C.items()}, s0), "Extinguisher_stickers.pdf", icon=":material/qr_code_2:", on_click="ignore")
+        with y:
+            tt = st.pills("Tag for", ["refill", "service", "hpt"], default="refill", required=True, format_func=calc.DUE_NAME.get)
+            s0 = st.number_input("Start from tag position (used sheet)", 1, 10, 1)
+            sg, N = signer(), {i: c["name"] for i, c in C.items()}
+            st.download_button(f"Download {len(sel)} tags", lambda: docs.tags_pdf([cyl_tag(q, tt, N) for q in sel], f, s0, sg), "Due_date_tags.pdf", icon=":material/sell:", on_click="ignore")
     for r in pager(rs, "cyl"):
         x = "" if r.get("status", "Active") == "Active" else f" :gray-badge[{r['status']}]"
         x += " :red-badge[Refill overdue]" if not x and r.get("next") and r["next"] < today().isoformat() else ""
         row("cylinder", r, f"**Sr. {r['sr']}** | {r['etype']} {r['cap']}{x}  \n{C.get(r['cust'], {}).get('name', '')} {'| ' + r['loc'] if r.get('loc') else ''} | Due {ddmm(r.get('next', '')) or '-'}"
-            + (f" | HPT {ddmm(r['hpt_next'])}" if r.get("hpt_next") else ""))
+            + (f" | Service {ddmm(r['svc_next'])}" if r.get("svc_next") else "") + (f" | HPT {ddmm(r['hpt_next'])}" if r.get("hpt_next") else ""))
 
 
 # ================================================================= AMC
@@ -1132,7 +1377,7 @@ def pg_expense():
 def pg_report():
     st.title("Reports")
     O = {"Sales register": "receipt_long", "Customer-wise sales": "groups", "Item-wise sales": "category", "Bill-wise outstanding": "pending_actions", "Party-wise outstanding": "account_balance",
-         "Party ledger": "menu_book", "Payments received": "payments", "Certificates issued": "verified", "Due reminders": "notifications_active", "Stock": "inventory_2",
+         "Party ledger": "menu_book", "Payments received": "payments", "Certificates issued": "verified", "Due reminders": "notifications_active", "Spares with customers": "fire_extinguisher", "Stock": "inventory_2",
          "Purchases": "shopping_cart", "Expenses": "account_balance_wallet", "Profit & loss": "trending_up", "GST (tax invoices)": "percent"}
     w = SS.get("rep", "Sales register")
     with st.container(horizontal=True, key="repbtn"):
@@ -1141,7 +1386,7 @@ def pg_report():
                 SS["rep"] = n
                 st.rerun()
     st.subheader(w)
-    a, b, sub = ("", "", ddmm(today().isoformat())) if w in ("Bill-wise outstanding", "Party-wise outstanding", "Stock", "Due reminders") else period("rp")
+    a, b, sub = ("", "", ddmm(today().isoformat())) if w in ("Bill-wise outstanding", "Party-wise outstanding", "Stock", "Due reminders", "Spares with customers") else period("rp")
     br = "All"
     if w in ("Sales register", "Customer-wise sales", "Item-wise sales", "Expenses") and len(firm()["branches"]) > 1:
         br = choice("Branch", ["All", *firm()["branches"]], "rpbr")
@@ -1157,7 +1402,7 @@ def pg_report():
         return
     df = {"Sales register": lambda: R.sales(a, b, br), "Customer-wise sales": lambda: R.customer_sales(a, b, br), "Item-wise sales": lambda: R.item_sales(a, b, br),
           "Bill-wise outstanding": lambda: R.bill_outstanding(today()), "Party-wise outstanding": R.outstanding, "Payments received": lambda: R.payments(a, b), "Certificates issued": lambda: R.certs(a, b),
-          "Due reminders": lambda: R.due_report(today(), 60), "Stock": R.stock_report, "Purchases": lambda: R.purchases(a, b), "Expenses": lambda: R.expenses(a, b, br), "Profit & loss": lambda: R.pnl(a, b),
+          "Due reminders": lambda: R.due_report(today(), 60), "Spares with customers": R.spares, "Stock": R.stock_report, "Purchases": lambda: R.purchases(a, b), "Expenses": lambda: R.expenses(a, b, br), "Profit & loss": lambda: R.pnl(a, b),
           "GST (tax invoices)": lambda: R.gst(a, b)}[w]()
     table(w, df, sub, "rp")
     if w == "Profit & loss":
@@ -1168,7 +1413,7 @@ def pg_report():
 def pg_settings():
     st.title("Settings")
     f = firm()
-    a, b, c = st.tabs(["Company", "Numbers & rules", "Users"])
+    a, b, e, c = st.tabs(["Company", "Numbers & rules", "Due dates", "Users & signatures"])
     with a, st.form("firm"):
         x, y = st.columns(2)
         T = lambda col, k, l, **kw: col.text_input(l, f[k], **kw).strip()
@@ -1192,21 +1437,35 @@ def pg_settings():
         st.markdown("**First number of each document** (used until the first one is saved; after that the last number + 1)")
         x = st.columns(3)
         o = {}
-        for i, (k, l) in enumerate((("start_invoice", "Invoice"), ("start_challan", "Challan"), ("start_cert", "Certificate"), ("start_quote", "Quotation"), ("start_job", "Job card"), ("start_payment", "Receipt"))):
+        for i, (k, l) in enumerate((("start_invoice", "Invoice"), ("start_challan", "Challan"), ("start_cert", "Certificate"), ("start_quote", "Quotation"), ("start_proforma", "Proforma invoice"),
+                                    ("start_job", "Received challan"), ("start_payment", "Receipt"))):
             o[k] = x[i % 3].number_input(l, 1, value=int(f[k]))
         o["fy_reset"] = st.checkbox("Start numbers again from 1 every 1 April", f["fy_reset"])
-        x = st.columns(3)
-        o["credit_days"] = x[0].number_input("Payment due after (days, 0 = off)", 0, 365, int(f["credit_days"]))
-        o["hpt_default"] = x[1].number_input("Hydro test every (years) - other types", 1, 10, int(f["hpt_default"]))
-        o["hpt_co2"] = x[2].number_input("Hydro test every (years) - CO2", 1, 10, int(f["hpt_co2"]))
+        o["credit_days"] = st.number_input("Payment due after (days, 0 = off)", 0, 365, int(f["credit_days"]), width=260)
         if st.form_submit_button("Save", type="primary"):
             db.put("settings", "firm", {**f, **o})
             done("Settings saved.")
+    with e, st.form("dues"):
+        st.markdown("**Next due date after each work** (months)")
+        x, o = st.columns(4), {}
+        for z, (k, l) in zip(x, (("due_service", "Servicing"), ("due_refill", "Refilling"), ("due_hpt", "HP testing"), ("due_new", "New supply"))):
+            o[k] = z.number_input(l, 1, 120, int(f[k]))
+        st.caption("Applies to new entries. Dates already saved do not change; each date can also be edited on its own document.")
+        o["remind_days"] = st.number_input("Show the reminder how many days before", 1, 180, int(f["remind_days"]), width=260)
+        o["due_msg"] = st.text_area("Reminder message", f["due_msg"], height=190, help="{customer} {company} {work} {date} {mobile} are filled on their own.").strip()
+        if st.form_submit_button("Save", type="primary"):
+            if not o["due_msg"]:
+                st.error("Write the reminder message.")
+            else:
+                db.put("settings", "firm", {**f, **o})
+                done("Settings saved.")
     with c:
         U = db.rows("user", fresh=True)
         for u in U:
             with st.container(key="row_u" + u["id"], horizontal=True, vertical_alignment="center"):
-                st.markdown(f"**{u['name']}** | ID `{u['id']}` | {u['role']}" + ("" if u.get("active") else " :red-badge[Off]"))
+                st.markdown(f"**{u['name']}** | ID `{u['id']}` | {u['role']}" + ("" if u.get("active") else " :red-badge[Off]") + (" :green-badge[Signature]" if u.get("sign") else " :orange-badge[No signature]"))
+                with st.popover("Signature", icon=":material/signature:", key="ps" + u["id"]):
+                    sign_ui(u, "us" + u["id"])
                 if u["id"] != SS["uid"] and st.button("Turn off" if u.get("active") else "Turn on", key="ua" + u["id"]):
                     db.put("user", u["id"], {**u, "active": not u.get("active")})
                     done("User updated.")
@@ -1221,7 +1480,7 @@ def pg_settings():
                 if not re.fullmatch(r"[a-z0-9._-]{3,}", i) or len(p) < 6 or not (n or old):
                     st.error("Give a name, a Login ID (3+ letters or numbers) and a password of 6+ characters.")
                 else:
-                    db.put("user", i, dict(name=n or old["name"], role="Admin" if i == SS["uid"] else r, pw=db.hash_pw(p), active=True))
+                    db.put("user", i, dict(old or {}, name=n or old["name"], role="Admin" if i == SS["uid"] else r, pw=db.hash_pw(p), active=True))
                     done("User saved.")
 
 
@@ -1281,9 +1540,13 @@ def pg_dash():
     st.title(f["name"])
     inv, pay, mon = db.rows("invoice"), db.rows("payment"), t.isoformat()[:7]
     with st.container(horizontal=True):
-        for l, k, i in (("New invoice", "invoice", "receipt_long"), ("New challan", "challan", "local_shipping"), ("New certificate", "cert", "verified"), ("Receive payment", "payment", "payments")):
+        for l, k, i in (("New quotation", "quote", "request_quote"), ("Received challan", "job", "build"), ("Delivery challan", "challan", "local_shipping"), ("New invoice", "invoice", "receipt_long"),
+                        ("New certificate", "cert", "verified"), ("Receive payment", "payment", "payments")):
             if st.button(l, icon=f":material/{i}:", key="dash_" + k):
-                edit(k, None, {}, {"cert": "certificate"}.get(k, k))
+                edit(k, None, {}, {"cert": "certificate", "quote": "quotation"}.get(k, k))
+        if st.button("Due date tags", key="dash_tags", icon=":material/sell:"):
+            SS.pop("tag_pre", None)
+            st.switch_page(PAGES["tags"])
         if admin() and st.button("Backup", key="dash_backup", icon=":material/backup:"):
             st.switch_page(PAGES["backup"])
     n = backup_age()
@@ -1300,7 +1563,7 @@ def pg_dash():
              ("Customer dues", rs(sum(b for b in B.values() if b > 0)), "account_balance_wallet", "customer"),
              (f"Work due in {f['remind_days']} days", len(due), "notifications_active", "due"),
              ("Challans not billed", sum(x["id"] not in billed for x in db.rows("challan")), "local_shipping", "challan"),
-             ("Jobs in workshop", sum(j.get("status") != "Delivered" for j in db.rows("job")), "build", "job"),
+             ("Received, not delivered", sum(j.get("status") != "Delivered" for j in db.rows("job")), "build", "job"),
              ("Certificates this month", sum(x["date"][:7] == mon for x in db.rows("cert")), "verified", "certificate"),
              ("Low stock items", sum(R.level(i, q) == "LOW" for i in it if i.get("track")), "inventory_2", "stock")]
     with st.container(key="kpi"):
@@ -1392,11 +1655,11 @@ def main():
                 st.rerun()
     P = lambda fn, t, ic, k, **kw: PAGES.setdefault(k, st.Page(fn, title=t, icon=f":material/{ic}:", url_path=k, **kw))
     PAGES.clear()
-    nav = {"Daily work": [P(pg_dash, "Dashboard", "dashboard", "dashboard", default=True), P(pg_due, "Due Reminders", "notifications_active", "due"), P(pg_invoice, "Invoices", "receipt_long", "invoice"),
-                          P(pg_challan, "Delivery Challans", "local_shipping", "challan"), P(pg_cert, "Certificates", "verified", "certificate"), P(pg_payment, "Payments", "payments", "payment"),
-                          P(pg_quote, "Quotations", "request_quote", "quotation"), P(pg_job, "Job Cards", "build", "job")],
+    nav = {"Daily work": [P(pg_dash, "Dashboard", "dashboard", "dashboard", default=True), P(pg_quote, "Quotation / Proforma", "request_quote", "quotation"), P(pg_job, "Received Challans", "build", "job"),
+                          P(pg_challan, "Delivery Challans", "local_shipping", "challan"), P(pg_invoice, "Invoices", "receipt_long", "invoice"), P(pg_cert, "Certificates", "verified", "certificate"),
+                          P(pg_tags, "Due Date Tags", "sell", "tags"), P(pg_payment, "Payments", "payments", "payment"), P(pg_due, "Due Reminders", "notifications_active", "due")],
            "Records": [P(pg_customer, "Customers", "groups", "customer"), P(pg_register, "Extinguisher Register", "fire_extinguisher", "register"), P(pg_amc, "AMC Contracts", "event_repeat", "amc"),
-                       P(pg_stock, "Items & Stock", "inventory_2", "stock")]}
+                       P(pg_stock, "Items & Stock", "inventory_2", "stock"), P(pg_sign, "My Signature", "signature", "signature")]}
     if admin():
         nav["Accounts"] = [P(pg_purchase, "Purchases", "shopping_cart", "purchase"), P(pg_expense, "Expenses", "account_balance_wallet", "expense"), P(pg_report, "Reports", "bar_chart", "report"),
                            P(pg_backup, "Backup", "backup", "backup"), P(pg_settings, "Settings", "settings", "settings")]

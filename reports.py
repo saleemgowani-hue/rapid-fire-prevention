@@ -2,7 +2,7 @@
 import datetime as dt
 import pandas as pd
 import db
-from calc import d_, ddmm, paid_map, r2, stock
+from calc import DUE_NAME, TRACK, WORKS, cert_rows, d_, ddmm, paid_map, spare_qty, spare_text, r2, stock
 
 
 def df(rs, cols, tot=()):
@@ -166,16 +166,27 @@ def certs(a, b):
 def due(today, days):
     """Kaam jo aane wala / nikal gaya hai: [kind, id, cust, naam, kya, tareekh, bache din]"""
     lim = (today + dt.timedelta(days)).isoformat()
-    out, allc = [], db.rows("cert")
-    for c in allc:
-        # usi customer ka naya certificate due se 90 din pehle ya baad ka ho to renew ho chuka
-        edge = (d_(c["next"]) - dt.timedelta(90)).isoformat()
-        if c["next"] <= lim and not c.get("done") and not any(o["cust"] == c["cust"] and o["date"] >= edge and o["id"] != c["id"] for o in allc):
-            out.append(("cert", c["id"], c["cust"], f"Refilling due - Certificate {c['no']} ({sum(r['qty'] for r in c['rows'])} nos)", c["next"]))
+    out, ev, certs_ = [], [], db.rows("cert")
+    track = lambda w: TRACK.get(w, "refill")
+    for c in certs_:
+        ev.append(("cert", c, track(c.get("work") or WORKS[0]), c["date"], c["next"], f"Certificate {c['no']} ({sum(r['qty'] for r in c['rows'])} nos)"))
+    # certificate na banaya ho to bhi bill / challan se yaad dilaye
+    hasc, inv = {c.get("inv") for c in certs_}, db.rows("invoice")
+    billed, it = {x for i in inv for x in i.get("challans", [])}, db.rows("item")
+    for kind, name, rs in (("invoice", "Invoice", [i for i in inv if i["id"] not in hasc]), ("challan", "Challan", [c for c in db.rows("challan") if c["id"] not in billed])):
+        for r in rs:
+            if r.get("next_due"):
+                ev.append((kind, r, track(r.get("work")), r.get("done_on") or r["date"], r["next_due"], f"{name} {r['no']} ({sum(x['qty'] for x in cert_rows(r['lines'], it))} nos)"))
+    # naya kaam purane ko band karta hai: servicing koi bhi kaam, refilling sirf refilling / nayi supply, HP test sirf HP test
+    covers = {"service": ("service", "refill", "new", "hpt"), "refill": ("refill", "new"), "new": ("refill", "new"), "hpt": ("hpt",)}
+    for kind, c, t, date, nx, txt in ev:
+        edge = (d_(nx) - dt.timedelta((d_(nx) - d_(date)).days // 6)).isoformat()
+        if nx <= lim and not c.get("done") and not any(o[2] in covers[t] and o[1]["cust"] == c["cust"] and o[3] >= edge and o[3] > date for o in ev):
+            out.append((kind, c["id"], c["cust"], f"{DUE_NAME[t]} due - {txt}", nx))
     G = {}
     for q in db.rows("cylinder"):
         if q.get("status", "Active") == "Active":
-            for k, t in (("next", "Refilling"), ("hpt_next", "Hydro test (HPT)")):
+            for k, t in (("svc_next", "Servicing"), ("next", "Refilling"), ("hpt_next", "HP testing")):
                 if q.get(k) and q[k] <= lim:
                     G.setdefault((q["cust"], t, q[k]), []).append(q)
     for (c, t, d), z in G.items():
@@ -194,3 +205,9 @@ def due_report(today, days):
     N = {c["id"]: c for c in db.rows("customer")}
     return df([[N.get(c, {}).get("name", ""), N.get(c, {}).get("mobile", ""), t, ddmm(d), n] for _, _, c, t, d, n in due(today, days)],
               ["Customer", "Mobile", "Work due", "Due date", "Days left"])
+
+
+def spares():
+    """Customer ke paas rakhe spare extinguisher jo wapas nahi aaye"""
+    return df([[j["no"], ddmm(j["date"]), j["cname"], j.get("cmob", ""), spare_text(j), spare_qty(j)] for j in sorted(db.rows("job"), key=lambda r: r["date"])
+               if spare_qty(j) and not j.get("spare_back")], ["Received Challan", "Date", "Customer", "Mobile", "Spare extinguishers", "Qty"], ["Qty"])

@@ -11,6 +11,10 @@ JOB_STATUS = ["Received", "In process", "Ready", "Delivered"]
 WORKS = ["Supplied Refilling & Services", "Refilling & Services", "Supplied", "Inspected & Serviced", "Hydraulic Pressure Tested & Serviced"]
 WORK_HEAD = {WORKS[0]: "Supplied Refilled & Serviced", WORKS[1]: "Refilled & Serviced", WORKS[2]: "Supplied", WORKS[3]: "Inspected & Serviced",
              WORKS[4]: "Hydro Tested & Serviced"}
+# kaam -> agli due tareekh ka niyam (mahine Settings me badalte hain)
+TRACK = {WORKS[0]: "refill", WORKS[1]: "refill", WORKS[2]: "new", WORKS[3]: "service", WORKS[4]: "hpt"}
+DUE_NAME = {"service": "Servicing", "refill": "Refilling", "hpt": "HP testing", "new": "Refilling (new supply)"}
+DUE_TAG = {"service": ("Serviced on", "SERVICING DUE"), "refill": ("Refilled on", "REFILLING DUE"), "hpt": ("HP tested on", "HP TEST DUE"), "new": ("Supplied on", "REFILLING DUE")}
 
 # firm ki jaankari customer ke apne bill se
 DEFAULTS = dict(
@@ -22,7 +26,8 @@ DEFAULTS = dict(
     bank_name="Rapid Fire Prevention", ifsc="BARB0RVDESA", acno="01990200000743", bank="Bank of Baroda, R V DESAI RD BRANCH", upi="8866396939-7@ybl",
     qr_amount=False, cert_sign=False, terms="1. Goods once sold will not be taken back or exchanged\n2. All disputes are subject to Vadodara jurisdiction only",
     start_invoice=863, start_challan=10, start_quote=1, start_job=1, start_cert=863, start_payment=1, fy_reset=False,
-    remind_days=30, hpt_default=3, hpt_co2=5, credit_days=0)
+    remind_days=30, credit_days=0, start_proforma=1, due_service=3, due_refill=12, due_hpt=36, due_new=12,
+    due_msg=("Dear {customer},\nReminder from {company}:\n{work}\nDue date: {date}\nPlease confirm a suitable day for our visit.\nMobile: {mobile}"))
 
 
 def r2(x):
@@ -86,6 +91,11 @@ def add_months(d, m):
 def next_due(s, months=12):
     """10/03/2026 -> 09/03/2027 (customer ke certificate jaisa)"""
     return (add_months(d_(s), months) - dt.timedelta(1)).isoformat()
+
+
+def due_on(s, track, f):
+    """Kaam ki tareekh + us kaam ke mahine (Settings se)"""
+    return next_due(s, int(f["due_" + track]))
 
 
 def fy(s):
@@ -153,7 +163,7 @@ def cert_rows(lines, items):
     out = {}
     for x in lines:
         i = M.get(x["item"].strip().lower())
-        if i and i.get("etype") and i.get("cap") and i["cat"] in ("Refilling", "New Extinguisher"):
+        if i and i.get("etype") and i.get("cap") and i["cat"] in ("Refilling", "New Extinguisher", "Service"):
             k = (i["etype"], i["cap"])
             out[k] = out.get(k, 0) + float(x["qty"])
     rs = [dict(type=t, cap=c, qty=int(q)) for (t, c), q in out.items() if q >= 1]
@@ -197,3 +207,38 @@ def paid_map(payments):
         if p.get("inv"):
             m[p["inv"]] = r2(m.get(p["inv"], 0) + p["amount"])
     return m
+
+
+def guess_work(lines, items):
+    """Bill ki lines se andaza: refilling / nayi supply / servicing / HP testing"""
+    M = {i["name"].strip().lower(): i for i in items}
+    z = [M[x["item"].strip().lower()] for x in lines if x["item"].strip().lower() in M]
+    z = [i for i in z if i.get("etype") and i.get("cap")]
+    cats = {i["cat"] for i in z}
+    if cats == {"New Extinguisher"}:
+        return WORKS[2]
+    if cats == {"Service"}:
+        return WORKS[4] if any(re.search(r"hydro|hydraulic|\bhpt?\b|pressure test", i["name"], re.I) for i in z) else WORKS[3]
+    return WORKS[0]
+
+
+def serials(t):
+    """'314 to 318, RF-7' -> ['314', ..., '318', 'RF-7']"""
+    out = []
+    for p in re.split(r"[,;\n]+", t or ""):
+        p = p.strip()
+        m = re.fullmatch(r"(.*?)(\d+)\s*(?:to|-)\s*(.*?)(\d+)", p, re.I)
+        if m and m[3].strip() in ("", m[1].strip()) and 0 <= int(m[4]) - int(m[2]) < 500:
+            out += [f"{m[1]}{n:0{len(m[2])}d}" for n in range(int(m[2]), int(m[4]) + 1)]
+        elif p:
+            out.append(p)
+    return out
+
+
+def spare_text(d):
+    s = [f"{x['type']} {x['cap']} x {int(x['qty'])}" + (f" (Sr. {x['sr']})" if x.get("sr") else "") for x in d.get("spares", [])]
+    return "; ".join(s) or (f"{int(d['loaner'])} NOS" if d.get("loaner") else "")
+
+
+def spare_qty(d):
+    return int(sum(x["qty"] for x in d.get("spares", [])) or d.get("loaner") or 0)

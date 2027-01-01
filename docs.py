@@ -15,7 +15,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from calc import WORK_HEAD, WORKS, ddmm, inr, num_words, qty, totals, words
+from calc import DUE_TAG, WORK_HEAD, WORKS, ddmm, inr, num_words, qty, spare_text, totals, words
 
 B = Path(__file__).parent
 for n, f in (("R", "Roboto-Regular"), ("RB", "Roboto-Bold"), ("C", "ComicRelief-Regular"), ("CB", "ComicRelief-Bold")):
@@ -142,7 +142,7 @@ def _head(p, title, tag, d, f, cells):
     p.im("logo.png", 37, 57, 66, 38)
     # BILL TO
     y = bot + 15
-    p.t(36, y, {"Q": "TO", "J": "RECEIVED FROM"}.get(title[0], "BILL TO"), "RB", 7.8)
+    p.t(36, y, {"Q": "TO", "P": "TO", "R": "RECEIVED FROM"}.get(title[0], "BILL TO"), "RB", 7.8)
     y += 13.5
     for l in wrap(d["cname"], "RB", 8.4, MID - 44):
         p.t(36, y, l, "RB", 8.4)
@@ -193,7 +193,16 @@ def _head(p, title, tag, d, f, cells):
 FOOT0, FOOT1 = 627, 793
 
 
-def _foot(p, f, total, qr_amt=0, bank=True, sign=True, terms=True):
+COMPANY = dict(img="sign.png", name="")
+
+
+def _sign(p, s, x, y, w, h):
+    """Jis ID se document bana uska signature. s: img (file / bytes / None), name"""
+    if s.get("img"):
+        p.im(s["img"] if isinstance(s["img"], str) else ImageReader(io.BytesIO(s["img"])), x, y, w, h)
+
+
+def _foot(p, f, total, qr_amt=0, bank=True, sign=None, terms=True):
     p.box(X0, FOOT0, X1, FOOT1)
     p.t(36, 638.5, "Total Amount (in words)", "RB", 8.4)
     s = 8.2
@@ -220,13 +229,15 @@ def _foot(p, f, total, qr_amt=0, bank=True, sign=True, terms=True):
         p.t(36, 736.5, "Terms and Conditions", "RB", 8.4)
         for i, l in enumerate(wrap(f["terms"], "R", 7.6, 256)[:5]):
             p.t(36, 748.5 + i * 9.6, l, size=7.6)
-    if sign:
-        p.im("sign.png", 394, 733, 75, 37)
+    sign = sign or COMPANY
+    _sign(p, sign, 394, 733, 75, 37)
+    if sign["name"]:
+        p.t(561, 735, "Prepared by: " + sign["name"][:34], size=7, al="r")
     p.t(431, 780.5, "Authorised Signatory For", size=8.2, al="c")
     p.t(431, 790, f["name"], size=8.2, al="c")
 
 
-def bill_pdf(kind, d, f, received=0.0, priced=True, copy=""):
+def bill_pdf(kind, d, f, received=0.0, priced=True, copy="", sign=None):
     """kind: invoice challan quote job. Sab ek hi layout."""
     T = totals({**d, "lines": [dict(x) for x in d["lines"]]})
     dd = ddmm(d["date"])
@@ -235,17 +246,18 @@ def bill_pdf(kind, d, f, received=0.0, priced=True, copy=""):
         copy = copy or "ORIGINAL FOR RECIPIENT"
         cells = [("Invoice No.", d["no"]), ("Invoice Date", dd)]
         cells += [x for x in (("Delivery Challan No", d.get("chno")), ("Delivery Challan Date", d.get("chdate")), ("Certificate No", d.get("certno")),
-                              ("PO No.", d.get("po")), ("Due Date", ddmm(d.get("due", ""))), ("Vehicle No.", d.get("vehicle"))) if x[1]]
+                              ("PO No.", d.get("po")), ("PO Date", ddmm(d.get("po_date", ""))), ("Due Date", ddmm(d.get("due", ""))), ("Vehicle No.", d.get("vehicle"))) if x[1]]
     elif kind == "challan":
         title = "DELIVERY CHALLAN"
-        cells = [("Challan No.", d["no"]), ("Challan Date", dd)] + [x for x in (("Vehicle No.", d.get("vehicle")), ("PO No.", d.get("po"))) if x[1]]
+        cells = [("Challan No.", d["no"]), ("Challan Date", dd)] + [x for x in (("Vehicle No.", d.get("vehicle")), ("PO No.", d.get("po")), ("PO Date", ddmm(d.get("po_date", "")))) if x[1]]
     elif kind == "quote":
-        title = "QUOTATION"
-        cells = [("Quotation No.", d["no"]), ("Date", dd)] + [x for x in (("Valid Till", ddmm(d.get("valid", ""))), ("Enquiry Ref.", d.get("po"))) if x[1]]
+        pf = d.get("ptype") == "Proforma Invoice"
+        title = "PROFORMA INVOICE" if pf else "QUOTATION"
+        cells = [("Proforma No." if pf else "Quotation No.", d["no"]), ("Date", dd)] + [x for x in (("Valid Till", ddmm(d.get("valid", ""))), ("Enquiry Ref.", d.get("po"))) if x[1]]
     else:
-        title = "JOB CARD / PICKUP RECEIPT"
-        cells = [("Job No.", d["no"]), ("Received On", dd)] + [x for x in (("Ready By", ddmm(d.get("expected", ""))), ("Vehicle No.", d.get("vehicle")),
-                                                                         ("Technician", d.get("tech")), ("Standby Given", qty(d["loaner"]) + " NOS" if d.get("loaner") else "")) if x[1]]
+        title = "RECEIVED CHALLAN"
+        cells = [("Received Challan No.", d["no"]), ("Received On", dd)] + [x for x in (
+            ("PO No.", d.get("po")), ("PO Date", ddmm(d.get("po_date", ""))), ("Ready By", ddmm(d.get("expected", ""))), ("Vehicle No.", d.get("vehicle")), ("Technician", d.get("tech"))) if x[1]]
     if d.get("tax") and d.get("pos"):
         cells.append(("Place of Supply", d["pos"]))
     buf = io.BytesIO()
@@ -345,15 +357,27 @@ def bill_pdf(kind, d, f, received=0.0, priced=True, copy=""):
         page += 1
     if priced:
         bal = T["total"] - received
-        _foot(p, f, T["total"], bal if f["qr_amount"] and kind == "invoice" and bal > 0 else 0)
+        _foot(p, f, T["total"], bal if f["qr_amount"] and kind == "invoice" and bal > 0 else 0, sign=sign)
     else:
         p.box(X0, FOOT0, X1, FOOT1)
-        p.t(36, 640, "Extinguisher Sr. Nos. / Remarks", "RB", 8.4)
-        for i, l in enumerate(wrap(d.get("srnos") or "-", "R", 8.2, 515)[:7]):
+        p.line(MID, FOOT0, MID, 725)
+        p.t(36, 640, "Received Extinguisher Sr. Nos. / Condition", "RB", 8.4)
+        for i, l in enumerate(wrap(d.get("srnos") or "-", "R", 8.2, MID - 44)[:7]):
             p.t(36, 653 + i * 10.5, l, size=8.2)
+        p.t(MID + 6, 640, "Spare Extinguishers Kept With Customer", "RB", 8.4)
+        p.t(MID + 6, 650, "(temporary, as a precautionary measure, to be returned)", size=7, col="#555555")
+        sp = wrap(spare_text(d) or "None", "R", 8.2, X1 - MID - 14)[:6]
+        for i, l in enumerate(sp):
+            p.t(MID + 6, 662 + i * 10.5, l, size=8.2)
+        if d.get("spare_back"):
+            p.t(MID + 6, 722, "Spares received back on " + ddmm(d["spare_back"]), "RB", 8)
         p.line(X0, 725, X1, 725)
         p.line(MID, 725, MID, FOOT1)
         p.t(164, 785, "Customer Signature", size=8.2, al="c")
+        sign = sign or COMPANY
+        _sign(p, sign, 394, 733, 75, 37)
+        if sign["name"]:
+            p.t(561, 735, "Received by: " + sign["name"][:34], size=7, al="r")
         p.t(431, 780.5, "Received By, For", size=8.2, al="c")
         p.t(431, 790, f["name"], size=8.2, al="c")
     c.save()
@@ -397,7 +421,7 @@ def _just(p, words_, x0, x1, y, lh):
     return y
 
 
-def cert_pdf(d, f, cyl=()):
+def cert_pdf(d, f, cyl=(), sign=None):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, A4)
     c.setTitle(f"Certificate {d['no']} - {d['cname']}")
@@ -500,9 +524,10 @@ def cert_pdf(d, f, cyl=()):
             for l in lines:
                 p.t(x2, yy, l, "CB", s)
                 yy += s + 1
-    if f["cert_sign"]:
-        p.im("sign.png", 25, y + 62, 100, 50)
-    p.t(21, y + 128, f"({f['owner']})", "C", 14)
+    own = bool(sign and sign["name"] and sign["img"])      # employee ka apna signature
+    if own or f["cert_sign"]:
+        _sign(p, sign if own else COMPANY, 25, y + 62, 100, 50)
+    p.t(21, y + 128, f"({sign['name'] if own else f['owner']})", "C", 14)
     p.t(29, y + 159, f["name"], "C", 16)
     if cyl:
         rows = list(cyl)
@@ -525,7 +550,7 @@ def cert_pdf(d, f, cyl=()):
     return buf.getvalue()
 
 
-def receipt_pdf(d, f, invno="", balance=None):
+def receipt_pdf(d, f, invno="", balance=None, sign=None):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, A4)
     c.setTitle(f"Receipt {d['no']} - {d['cname']}")
@@ -555,46 +580,55 @@ def receipt_pdf(d, f, invno="", balance=None):
         y += 7
     p.box(40, 280, 180, 312, "#E1E1E1")
     p.t(110, 301, "₹ " + inr(d["amount"]), "RB", 15, "c")
-    p.im("sign.png", 440, 262, 80, 38)
+    sign = sign or COMPANY
+    _sign(p, sign, 440, 262, 80, 38)
+    if sign["name"]:
+        p.t(555, 258, "Prepared by: " + sign["name"][:34], size=7.5, al="r")
     p.t(480, 310, "Authorised Signatory", size=8.4, al="c")
     p.t(480, 321, "For " + f["name"], size=8.4, al="c")
     c.save()
     return buf.getvalue()
 
 
-def stickers_pdf(cyls, f, names, start=1):
-    """A4 par 10 sticker (99 x 57 mm). QR me us cylinder ki poori jaankari."""
+def tags_pdf(tags, f, start=1, sign=None):
+    """Due Date Tag: A4 par 10 (95 x 56 mm). tag: sr cname loc etype cap track last next extra[(naam, tareekh)]"""
     buf = io.BytesIO()
     c = canvas.Canvas(buf, A4)
-    c.setTitle("Extinguisher stickers")
+    c.setTitle("Due date tags")
     p = Pen(c)
     w, h = 268, 158
-    for i, q in enumerate(cyls, start - 1):
+    for i, q in enumerate(tags, start - 1):
         if i % 10 == 0 and i > start - 1:
             c.showPage()
         k = i % 10
         x, y = 24 + (k % 2) * (w + 11), 20 + (k // 2) * (h + 3)
+        did, due = DUE_TAG[q["track"]]
         p.box(x, y, x + w, y + h)
         p.c.setFillColor(colors.HexColor(RED))
         p.c.rect(x, H - y - 30, w, 30, stroke=0, fill=1)
         p.t(x + w / 2, y + 14, f["name"].upper(), "RB", 12, "c", "#FFFFFF")
         p.t(x + w / 2, y + 25, "Mobile " + f["mobile"], "R", 8.5, "c", "#FFFFFF")
-        yy = y + 45
-        for a, b in (("Sr. No.", q["sr"]), ("Client", names.get(q["cust"], "")), ("Location", q.get("loc")), ("Type / Cap.", f"{q['etype']}  {q['cap']}"),
-                     ("Refilled on", ddmm(q.get("last", ""))), ("HPT due", ddmm(q.get("hpt_next", "")))):
-            if b:
-                p.t(x + 8, yy, a, size=7.8, col="#555555")
-                two = wrap(b, "RB", 7.4, 122)[:2] if SW(b, "RB", 8.6) > 122 else [b]
-                for t in two:
-                    p.t(x + 58, yy, t, "RB", 8.6 if len(two) == 1 else 7.4)
-                    yy += 9
-                yy += 5 if len(two) == 1 else 3
+        rows = [(a, b) for a, b in (("Sr. No.", q.get("sr") or "____________"), ("Client", q["cname"]), ("Location", q.get("loc")), ("Type / Cap.", f"{q['etype']}  {q['cap']}"),
+                                    (did, ddmm(q.get("last", ""))), *((a, ddmm(b)) for a, b in q.get("extra", []))) if b]
+        T = [(a, wrap(b, "RB", 7.2, 116)[:2] if SW(b, "RB", 8.4) > 116 else [b]) for a, b in rows]
+        gap = min(14, 88 / sum(len(t) for _, t in T))
+        yy = y + 43
+        for a, two in T:
+            p.t(x + 8, yy, a, size=7.4, col="#555555")
+            for t in two:
+                p.t(x + 64, yy, t, "RB", 8.4 if len(two) == 1 else 7.2)
+                yy += gap if len(two) == 1 else min(gap, 9)
+            yy += 0 if len(two) == 1 else max(0, gap - 9)
         p.c.setFillColor(colors.HexColor("#FFF1C9"))
         p.c.rect(x + 1, H - y - h + 1, w - 2, 23, stroke=0, fill=1)
-        p.t(x + 8, y + h - 8.5, "NEXT REFILL DUE", "RB", 9)
-        p.t(x + 100, y + h - 8, ddmm(q.get("next", "")) or "-", "RB", 14, col=RED)
-        p.im(qr(f"{f['name']} {f['mobile']}\nSr No: {q['sr']}\n{names.get(q['cust'], '')}\n{q.get('loc', '')}\n{q['etype']} {q['cap']}\n"
-                f"Refilled: {ddmm(q.get('last', ''))}\nNext due: {ddmm(q.get('next', ''))}\nHPT due: {ddmm(q.get('hpt_next', ''))}"), x + w - 78, y + 42, 70, 70)
+        p.t(x + 8, y + h - 8.5, due, "RB", 9)
+        p.t(x + 88, y + h - 8, ddmm(q.get("next", "")) or "-", "RB", 14, col=RED)
+        p.im(qr("\n".join(z for z in (f"{f['name']} {f['mobile']}", f"Sr No: {q['sr']}" if q.get("sr") else "", q["cname"], q.get("loc", ""), f"{q['etype']} {q['cap']}",
+                                      f"{did}: {ddmm(q.get('last', ''))}", f"{due.capitalize()}: {ddmm(q.get('next', ''))}", *(f"{a}: {ddmm(b)}" for a, b in q.get("extra", []) if b)) if z)),
+             x + w - 76, y + 35, 68, 68)
+        s = sign or COMPANY
+        _sign(p, s, x + w - 74, y + 105, 64, 20)
+        p.t(x + w - 42, y + 131.5, s["name"][:24] or "Signature", size=6.2, al="c", col="#555555")
     c.save()
     return buf.getvalue()
 
