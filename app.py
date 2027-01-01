@@ -1,10 +1,31 @@
 """Rapid Fire Prevention - fire extinguisher business management (SSG Softech Solution)."""
-import base64, datetime as dt, io, re, time, urllib.parse
+import base64, datetime as dt, importlib, io, os, re, sys, threading, time, urllib.parse
 import altair as alt, pandas as pd, pypdfium2 as pdfium
 import streamlit as st
 from PIL import Image, ImageOps
-import calc, db, demo, docs, reports as R
-from calc import d_, ddmm, inr, qty, r2
+
+
+@st.cache_resource
+def _lock():
+    return threading.Lock()
+
+
+def load():
+    """GitHub par update aane ke baad Streamlit kabhi purani file memory me rakhta hai. Koi bhi file badli ho to sab dobara padho."""
+    names = ("calc", "db", "demo", "docs", "reports")      # jo doosre par tika hai wo baad me
+    stamp = tuple(os.stat(os.path.join(os.path.dirname(os.path.abspath(__file__)), n + ".py")).st_mtime_ns for n in names)
+    if any(getattr(sys.modules.get(n), "_stamp", None) != stamp for n in names):
+        importlib.invalidate_caches()
+        for n in names:
+            importlib.reload(sys.modules[n]) if n in sys.modules else importlib.import_module(n)
+        for n in names:
+            sys.modules[n]._stamp = stamp
+    return [sys.modules[n] for n in names]
+
+
+with _lock():
+    calc, db, demo, docs, R = load()
+d_, ddmm, inr, qty, r2 = calc.d_, calc.ddmm, calc.inr, calc.qty, calc.r2
 
 st.set_page_config("Rapid Fire Prevention", "logo.png", layout="wide")
 MENU = {"dashboard": "#7F1D1D", "due": "#B91C1C", "invoice": "#C2410C", "challan": "#9A3412", "certificate": "#15803D", "quotation": "#4D7C0F", "job": "#0F766E", "payment": "#0E7490", "tags": "#B45309", "signature": "#0369A1",
