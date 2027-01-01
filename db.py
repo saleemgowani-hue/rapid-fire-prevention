@@ -185,7 +185,7 @@ def delete(kind, id_):
 
 
 KINDS = ["settings", "customer", "item", "quote", "job", "challan", "invoice", "cert", "payment", "purchase", "expense",
-         "cylinder", "amc", "stockadj"]
+         "cylinder", "amc", "stockadj", "training"]
 
 
 def backup():

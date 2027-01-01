@@ -2,7 +2,7 @@
 import datetime as dt
 import pandas as pd
 import db
-from calc import DUE_NAME, TRACK, WORKS, cert_rows, d_, ddmm, paid_map, spare_qty, spare_text, r2, stock
+from calc import DUE_NAME, TRACK, WORKS, cert_rows, d_, ddmm, names_of, paid_map, spare_qty, spare_text, r2, stock
 
 
 def df(rs, cols, tot=()):
@@ -211,3 +211,8 @@ def spares():
     """Customer ke paas rakhe spare extinguisher jo wapas nahi aaye"""
     return df([[j["no"], ddmm(j["date"]), j["cname"], j.get("cmob", ""), spare_text(j), spare_qty(j)] for j in sorted(db.rows("job"), key=lambda r: r["date"])
                if spare_qty(j) and not j.get("spare_back")], ["Received Challan", "Date", "Customer", "Mobile", "Spare extinguishers", "Qty"], ["Qty"])
+
+
+def trainings(a, b):
+    return df([[t["no"], ddmm(t["date"]), t["cname"], t.get("site", ""), t.get("trainer", ""), len(names_of(t["people"]))] for t in inr_(db.rows("training"), a, b)],
+              ["Certificate No", "Training date", "Customer", "Place of training", "Trainer", "Staff trained"], ["Staff trained"])

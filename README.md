@@ -27,6 +27,9 @@ Settings > Numbers & rules me aakhri bill, challan, certificate ke baad ka numbe
 Quotation / Proforma > Received Challan (maal aaya, spare extinguisher diya) > Delivery Challan > Invoice > Certificate > Due Date Tag > Payment > Due Reminders.
 Koi bhi step chhod sakte hain, har document alag se bhi banta hai. PO No. aur PO Date optional hain.
 
+## Training certificate
+Invoice ya Certificate khol kar "Training certificate" dabayein, ya client ke kehne par Training Certificates menu se alag banayein. Letterhead ke number, pata aur usual text Settings > Company > Training certificate letterhead me badalte hain.
+
 ## Due date
 Servicing 3 mahine, Refilling 12, HP testing 36, New supply 12. Settings > Due dates me mahine, kitne din pehle yaad dilana hai aur message badal sakte hain. Har document par tareekh alag se bhi badal sakti hai.
 

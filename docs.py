@@ -15,7 +15,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from calc import DUE_TAG, WORK_HEAD, WORKS, ddmm, inr, num_words, qty, spare_text, totals, words
+from calc import DUE_TAG, WORK_HEAD, WORKS, ddmm, inr, names_of, num_words, qty, spare_text, totals, words
 
 B = Path(__file__).parent
 for n, f in (("R", "Roboto-Regular"), ("RB", "Roboto-Bold"), ("C", "ComicRelief-Regular"), ("CB", "ComicRelief-Bold")):
@@ -546,6 +546,143 @@ def cert_pdf(d, f, cyl=(), sign=None):
                     p.t(xx + 4, y + 12.5, (wrap(q, "RB" if j == 0 else "R", 8.6, w - 6) or [""])[0], "RB" if j == 0 else "R", 8.6)
                     xx += w
                 y += 18
+    c.save()
+    return buf.getvalue()
+
+
+def _seal(p, x, y, r, name, city, tilt=12):
+    """Gol mohar: upar se ghoomta naam, beech me branch"""
+    c = p.c
+    ink = colors.HexColor("#5B57A6")
+    c.saveState()
+    c.translate(x, H - y)
+    c.rotate(tilt)
+    c.setStrokeColor(ink)
+    c.setFillColor(ink)
+    for q, w in ((r, 1), (r - 2.4, .5), (r * .6, .8)):
+        c.setLineWidth(w)
+        c.circle(0, 0, q)
+    t, s = name.upper(), r * .27
+    while sum(SW(a, "R", s) for a in t) + s * .12 * len(t) > 2 * 3.1416 * r * .68 * .84:
+        s -= .1
+    arc = [(SW(a, "R", s) + s * .12) / (r * .68) for a in t]
+    ang = sum(arc) / 2
+    c.setFont("R", s)
+    for a, z in zip(t, arc):
+        c.saveState()
+        c.rotate((ang - z / 2) * 57.2958)
+        c.drawCentredString(0, r * .68, a)
+        c.restoreState()
+        ang -= z
+    c.setFont("RB", r * .24)
+    c.drawCentredString(0, -r * .87, "*")
+    s = r * .25
+    while SW(city.upper(), "R", s) > r * 1.08:
+        s -= .1
+    c.setFont("R", s)
+    c.drawCentredString(0, -s * .35, city.upper())
+    c.restoreState()
+
+
+def training_pdf(d, f, sign=None):
+    """Training / mock drill certificate, customer ke letterhead par"""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, A4)
+    c.setTitle(f"Training Certificate {d['no']} - {d['cname']}")
+    p = Pen(c)
+
+    def band(y, t, h=17):
+        c.setFillColor(colors.HexColor("#2E7D4F"))
+        c.rect(0, H - y - h, W, h, stroke=0, fill=1)
+        z = 10.5
+        while SW(t, "R", z) > W - 30:
+            z -= .2
+        p.t(W / 2, y + h / 2 + 3.7, t, "R", z, "c", "#FFFFFF")
+
+    def head():
+        p.im("logo.png", 18, 20, 182, 97)
+        p.im("training_head.png", 255, 32, 318, 47)
+        y = 83
+        p.line(255, y, 573, y, .8, RED)
+        for l in f["tr_phones"].split("\n")[:3]:
+            z = 9.6
+            while SW(l, "RB", z) > 316:
+                z -= .2
+            p.t(256, y + 10.5, l, "RB", z, col="#444444")
+            y += 11.5
+        y += 2.5
+        p.line(255, y, 573, y, .8, RED)
+        p.t(256, y + 10.5, f["tr_email"], "RB", 9, col="#444444")
+        y = max(y + 15, 121)
+        p.line(18, y, 577, y, .8, RED)
+        z = 18
+        while SW(f["tr_tag"], "R", z) > 555:
+            z -= .2
+        p.t(W / 2, y + 15.5, f["tr_tag"], "R", z, "c", "#555555")
+        band(y + 21, f["tr_address"])
+        if f["tr_footer"]:
+            band(790, f["tr_footer"])
+        return y + 38
+
+    y = head() + 42
+    T, TB = "Times-Roman", "Times-Bold"
+    t = "TO WHOM SO EVER IT MAY CONCERN"
+    p.t(W / 2, y, t, TB, 14.5, "c")
+    w = SW(t, TB, 14.5)
+    p.line(W / 2 - w / 2, y + 3, W / 2 + w / 2, y + 3, 1)
+    who = names_of(d["people"])
+    s = 12 if len(d["people"]) < 900 else 11
+    site = (d.get("site") or "").strip(" ,")
+    ws = [(x, T, s, 0) for x in f"This is to certify that we have conducted {d['body'].strip(' .')} at".split()]
+    ws += [(x, TB, s, 1) for x in (f"M/s {d['cname']}" + (f", {site}" if site else "")).split()]
+    ws += [(x, T, s, 0) for x in (f"on {ddmm(d['date'])}" + (f" from {d['t1']} hrs to {d['t2']} hrs" if d.get("t1") and d.get("t2") else "") + ".").split()]
+    y = _just(p, ws, 40, 555, y + 52, s * 1.3) + 14
+    if d.get("trainer"):
+        y = _just(p, [(x, T, s, 0) for x in "The Training was conducted by".split()] + [(x, TB, s, 0) for x in (d["trainer"].strip(" .") + ".").split()], 40, 555, y, s * 1.3) + 4
+    names = ", ".join(who)
+    lines = wrap(names, TB, s, 515)
+    room = int((470 - y) / (s * 1.3))
+    listed = len(lines) > room
+    if listed:
+        y = _just(p, [(x, T, s, 0) for x in f"Total {len(who)} staff members were present in the Training. The detail list is attached with this certificate.".split()], 40, 555, y, s * 1.3)
+    else:
+        p.t(40, y, "The detail list of staff present in the Training is mentioned below.", T, s)
+        y += s * 1.3
+        for l in lines:
+            p.t(40, y, l, TB, s)
+            y += s * 1.3
+    y += 22
+    p.t(40, y, "Please feel free to contact for any further assistance in the field", T, 12)
+    p.t(40, y + 42, "Thanking You,", T, 12)
+    p.t(40, y + 84, "Yours faithfully", T, 12)
+    y += 126
+    p.t(40, y, "For", T, 12)
+    p.t(40 + SW("For ", T, 12), y, f["name"], TB, 12)
+    city = d.get("branch") or ""
+    if d.get("seal"):
+        _seal(p, 480, y - 72, 41, f["name"], city)
+        _seal(p, 92, y + 50, 41, f["name"], city)
+    sign = sign or COMPANY
+    _sign(p, sign, 48, y + 26, 92, 46)
+    y += 108
+    p.t(40, y, sign["name"] if sign["name"] and sign["img"] else f["tr_sign"], T, 12)
+    y = min(y + 32, 770)
+    if d.get("place"):
+        p.t(40, y, "Place : " + d["place"], T, 12)
+    p.t(40, y + 14, "DATE :", T, 12)
+    p.t(40 + SW("DATE : ", T, 12), y + 14, ddmm(d.get("issued") or d["date"]), TB, 12)
+    if listed:
+        for i in range(0, len(who), 62):
+            c.showPage()
+            y = head() + 28
+            p.t(W / 2, y, f"List of staff present in the Training - M/s {d['cname']}"[:95], TB, 12, "c")
+            p.t(W / 2, y + 15, f"Training date: {ddmm(d['date'])}", T, 11, "c")
+            for j, n in enumerate(who[i:i + 62]):
+                x, yy = 40 + (j // 31) * 260, y + 26 + (j % 31) * 18
+                p.box(x, yy, x + 255, yy + 18)
+                p.line(x + 30, yy, x + 30, yy + 18)
+                p.t(x + 15, yy + 12.5, i + j + 1, T, 10.5, "c")
+                p.t(x + 36, yy + 12.5, wrap(n, T, 10.5, 214)[0], T, 10.5)
     c.save()
     return buf.getvalue()
 

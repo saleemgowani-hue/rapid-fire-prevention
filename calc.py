@@ -26,7 +26,11 @@ DEFAULTS = dict(
     bank_name="Rapid Fire Prevention", ifsc="BARB0RVDESA", acno="01990200000743", bank="Bank of Baroda, R V DESAI RD BRANCH", upi="8866396939-7@ybl",
     qr_amount=False, cert_sign=False, terms="1. Goods once sold will not be taken back or exchanged\n2. All disputes are subject to Vadodara jurisdiction only",
     start_invoice=863, start_challan=10, start_quote=1, start_job=1, start_cert=863, start_payment=1, fy_reset=False,
-    remind_days=30, credit_days=0, start_proforma=1, due_service=3, due_refill=12, due_hpt=36, due_new=12,
+    remind_days=30, credit_days=0, start_proforma=1, start_training=1,
+    tr_phones="0265-3932598, 09276207147, 08866396939\n0265-2637848, 09376217845, 09274919848", tr_email="rapid848@yahoo.com / pillai_shravan@yahoo.com",
+    tr_tag="SUPPLIER OF FIRE FIGHTING, SAFETY & SECURITY EQUIPMENTS", tr_address="G/12, Swastik Chambers, Nr. Makarpura Bus Depot, Makarpura Road, Vadodara-390 010.",
+    tr_footer='1303, "VEENA", Ambica Nagar, Odhav, Ahmedabad-382 415', tr_sign="Proprietor",
+    tr_body="Training followed by Live Demonstration & Mock Drill for Fire Awareness which includes Fire Extinguisher Operation at the time of emergency", due_service=3, due_refill=12, due_hpt=36, due_new=12,
     due_msg=("Dear {customer},\nReminder from {company}:\n{work}\nDue date: {date}\nPlease confirm a suitable day for our visit.\nMobile: {mobile}"))
 
 
@@ -242,3 +246,8 @@ def spare_text(d):
 
 def spare_qty(d):
     return int(sum(x["qty"] for x in d.get("spares", [])) or d.get("loaner") or 0)
+
+
+def names_of(t):
+    """Ek line me ek naam ya comma se alag; number (1. / 2)) hata do"""
+    return [x for x in (re.sub(r"^\s*\d+\s*[.)-]\s*", "", p).strip(" .;") for p in re.split(r"[,\n;]+", t or "")) if x]
